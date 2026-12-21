@@ -13,7 +13,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import (FENETRE_MIN, MARQUE_PLATEFORME, MSG_IDENTIFIANT, PREFIXE_SCHEMA, RE_CODE,
                  RE_IDENTIFIANT, _HASH_LEURRE, app, connexion_bloquee, creer_espace, go, journal_pf,
-                 mdp_erreur, noter_echec, one, q, rows, supprimer_espace)
+                 mdp_erreur, noter_echec, one, q, rows, session_plateforme_valide, supprimer_espace)
 
 
 def _sq(code, texte):
@@ -53,6 +53,9 @@ def _noter_chez(code, detail):
 # ─── CONNEXION À LA CONSOLE ───────────────────────────────────────────────────
 @app.route('/plateforme/login', methods=['GET', 'POST'])
 def pf_login():
+    # Déjà connecté (flèche « retour » du navigateur) : on reste dans la console
+    if request.method == 'GET' and session_plateforme_valide():
+        return go('/plateforme')
     if request.method == 'POST':
         ip = request.remote_addr or '?'
         username = request.form.get('username', '').strip()[:60]

@@ -1025,9 +1025,33 @@ def suite_sure(valeur):
     return valeur if valeur.startswith('/') and not valeur.startswith('//') and '\\' not in valeur else '/'
 
 
+def session_societe_valide():
+    """La session en cours est-elle celle d'un utilisateur de société encore valable ?"""
+    if not session.get('uid') or not session.get('esp'):
+        return False
+    esp = ouvrir_espace(session['esp'])
+    if not esp or not esp['actif']:
+        return False
+    u = one("SELECT actif, session_ver FROM users WHERE id=%s", (session['uid'],))
+    return bool(u and u['actif'] and session.get('v') == u['session_ver']
+                and time.time() - session.get('t0', 0) <= SESSION_MAX)
+
+
+def session_plateforme_valide():
+    """La session en cours est-elle celle d'un administrateur général encore valable ?"""
+    if not session.get('pf'):
+        return False
+    u = one("SELECT actif, session_ver FROM public.plateforme_users WHERE id=%s", (session['pf'],))
+    return bool(u and u['actif'] and session.get('v') == u['session_ver']
+                and time.time() - session.get('t0', 0) <= SESSION_MAX)
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     nxt = suite_sure(request.values.get('next', ''))
+    # Déjà connecté (flèche « retour » du navigateur, favori…) : on reste dans son espace
+    if request.method == 'GET' and session_societe_valide():
+        return go(nxt)
     # Code proposé : celui du lien (…/login?societe=code) ou le dernier utilisé sur ce poste
     code = (request.args.get('societe') or request.cookies.get(COOKIE_SOCIETE) or '').strip().lower()[:20]
     if request.method == 'GET' and not code:

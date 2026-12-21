@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Opérateurs{% endblock %}
+{% block extra_style %}
+<style>
+  .u-form { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .u-form input[type=text] { width:200px; }
+  details.pw { display:inline-block; position:relative; }
+  details.pw summary { list-style:none; cursor:pointer; }
+  details.pw summary::-webkit-details-marker { display:none; }
+  details.pw form { position:absolute; right:0; top:34px; z-index:50; background:#fff; border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 14px 36px rgba(72,64,54,.18); padding:14px; display:flex; flex-direction:column; gap:8px; width:260px; }
+  .inactif td { opacity:.55; } .inactif td.actions { opacity:1; }
+  .aide { font-size:12px; color:var(--ink-2); line-height:1.8; margin-top:14px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="entete-page"><h2>{{ ico('cle') }} Opérateurs de la plateforme <span style="font-size:13px;color:var(--ink-3)">({{ operateurs|length }})</span></h2></div>
+
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Identifiant</th><th>Nom et état</th><th>Créé le</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for u in operateurs %}
+        {% set moi = u.id == pf_user.id %}
+        <tr class="{{ 'inactif' if not u.actif }}">
+          <td><strong>{{ u.username }}</strong>{% if moi %} <span class="badge badge-valide">vous</span>{% endif %}{% if u.doit_changer %} <span class="badge badge-en_cours">mot de passe provisoire</span>{% endif %}</td>
+          <td>
+            <form method="POST" action="{{ BASE }}/plateforme/operateurs/{{ u.id }}/edit" class="u-form">
+              <input type="text" name="nom" value="{{ u.nom }}" placeholder="Nom complet" maxlength="80">
+              <select name="actif">
+                <option value="1" {% if u.actif %}selected{% endif %}>Actif</option>
+                <option value="0" {% if not u.actif %}selected{% endif %} {% if moi %}disabled{% endif %}>Désactivé</option>
+              </select>
+              <button type="submit" class="btn btn-info btn-sm">{{ ico('valider') }} Enregistrer</button>
+            </form>
+          </td>
+          <td>{{ u.created_at|date_fr }}</td>
+          <td class="actions">
+            <details class="pw">
+              <summary class="btn btn-secondary btn-sm">{{ ico('cle') }} Mot de passe</summary>
+              <form method="POST" action="{{ BASE }}/plateforme/operateurs/{{ u.id }}/mot-de-passe">
+                <input type="password" name="password" placeholder="Nouveau mot de passe" minlength="10" autocomplete="new-password" required>
+                <input type="password" name="confirmation" placeholder="Confirmation" minlength="10" autocomplete="new-password" required>
+                <button type="submit" class="btn btn-primary btn-sm">Réinitialiser</button>
+              </form>
+            </details>
+            {% if not moi %}
+            <form method="POST" action="{{ BASE }}/plateforme/operateurs/{{ u.id }}/delete" style="display:inline"
+                  onsubmit="return confirm('Supprimer définitivement cet opérateur ?')">
+              <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="max-width:860px">
+  <div class="card-header"><h2>{{ ico('plus') }} Nouvel opérateur</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/plateforme/operateurs/new">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Identifiant de connexion *</label>
+          <input type="text" name="username" required minlength="3" maxlength="40" pattern="[A-Za-z0-9._@\-]+" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>Nom complet</label>
+          <input type="text" name="nom" maxlength="80">
+        </div>
+        <div class="form-group">
+          <label>Mot de passe provisoire * (10 caractères min., avec lettre et chiffre)</label>
+          <input type="password" name="password" required minlength="10" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>Confirmation *</label>
+          <input type="password" name="confirmation" required minlength="10" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button type="submit" class="btn btn-success">Créer l'opérateur</button>
+      </div>
+    </form>
+    <div class="aide">
+      <div>• Un opérateur gère toutes les sociétés de la plateforme : réservez ces comptes à votre équipe, un compte par personne.</div>
+      <div>• Un opérateur n'a pas accès aux factures des sociétés ; il peut en revanche créer un administrateur ou réinitialiser un mot de passe chez elles (intervention inscrite dans leur journal).</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

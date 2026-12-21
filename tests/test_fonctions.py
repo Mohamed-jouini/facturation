@@ -1,0 +1,601 @@
+"""Retenue à la source, règlements, échéancier, relevés, exports, catalogue, bons, pièces jointes, e-mails.
+
+Les montants attendus sont calculés à la main dans les commentaires.
+Les dates sont relatives à aujourd'hui : la suite reste valable n'importe quel jour.
+"""
+import email
+import email.policy
+import io
+import os
+import re
+import socket
+import subprocess
+import sys
+from datetime import date, timedelta
+
+from aiosmtpd.controller import Controller
+from openpyxl import load_workbook
+from pypdf import PdfReader
+
+from outils import MDP, RACINE, Banc, doc_id, message, post
+
+b = Banc()
+A, check = b.A, b.check
+import vues_courriel  # noqa: E402
+import vues_reglements  # noqa: E402
+
+J = date.today()
+AN = str(J.year)
+
+
+def jour(n):
+    return (J + timedelta(days=n)).isoformat()
+
+
+contexte = b.contexte     # appelle une fonction de l'application dans l'espace de la société de test
+
+
+# ═══ Mise à niveau d'une base d'avant les règlements ═══
+b.sql("INSERT INTO tiers (type, raison_sociale) VALUES ('client', 'Ancien client')")
+b.sql("""INSERT INTO documents (type, numero, tiers_id, date_doc, exercice, statut, timbre)
+         VALUES ('facture', 'FA-ANCIENNE-1', 1, %s, %s, 'paye', 1)""", (J - timedelta(days=200), AN))
+b.sql("INSERT INTO lignes (document_id, description, quantite, prix_unitaire, tva) VALUES (1, 'Ancienne', 1, 100, 19)")
+b.sql("UPDATE meta SET valeur = '1' WHERE cle = 'schema'")
+b.sql("DROP INDEX documents_numero_auto_uq")
+A.init_db()
+r = b.rows("SELECT montant, mode, cree_par FROM reglements")
+check('mise à niveau : règlement de reprise pour la facture déjà payée', r == [{'montant': 120.0, 'mode': 'autre', 'cree_par': 'reprise'}], r)
+check('mise à niveau : version du schéma notée', b.one("SELECT valeur FROM meta WHERE cle='schema'")['valeur'] == '2')
+check('mise à niveau : index de numérotation recréé', b.one("SELECT 1 AS x FROM pg_indexes WHERE indexname='documents_numero_auto_uq'") is not None)
+A.init_db()
+check('mise à niveau : rejouée sans doublon', b.one("SELECT COUNT(*) n FROM reglements")['n'] == 1)
+check('ancienne facture : reste dû nul', abs(b.doc(1)['reste']) < 0.001 and b.doc(1)['statut'] == 'paye')
+
+c = b.admin()
+post(c, '/parametres', {'raison_sociale': 'D-Technology', 'matricule_fiscal': '1234567A/A/M/000', 'adresse': '12 rue du Lac, Tunis',
+                        'email': 'contact@exemple.tn', 'tel': '+216 71 000 000', 'rib': 'Banque — 08 000 000123',
+                        'timbre': '1.000', 'tva_rates': '0,7,13,19', 'exercice_courant': AN,
+                        'rs_rates': '0.5,1,1.5,3', 'delai_paiement': '30'})
+post(c, '/exercices/new', {'annee': AN, 'actif': 'on'})
+for nom, mail, rs in (('Société Alpha', 'alpha@exemple.tn', '1.5'), ('Ministère X', 'ministere@exemple.tn', '1.5'),
+                      ('Client Gamma', 'gamma@exemple.tn', '0'), ('Client sans mail', '', '0')):
+    post(c, '/clients/new', {'raison_sociale': nom, 'email': mail, 'rs_taux': rs, 'matricule_fiscal': '7654321B/A/M/000'})
+post(c, '/fournisseurs/new', {'raison_sociale': 'Fournisseur Beta', 'email': 'beta@exemple.tn', 'rs_taux': '1', 'matricule_fiscal': '1112223C/A/M/000',
+                              'adresse': 'Zone industrielle, Sfax'})
+T = {r['raison_sociale']: r['id'] for r in b.rows("SELECT id, raison_sociale FROM tiers")}
+ALPHA, MIN, GAMMA, SANS, BETA = T['Société Alpha'], T['Ministère X'], T['Client Gamma'], T['Client sans mail'], T['Fournisseur Beta']
+check('taux de retenue du tiers enregistré', b.one("SELECT rs_taux FROM tiers WHERE id=%s", (ALPHA,))['rs_taux'] == 1.5)
+
+
+def creer(type_, tiers, quand, lignes, **extra):
+    data = {'type': type_, 'client_id': tiers, 'exercice': AN, 'date_doc': quand}
+    for i, (d, qte, pu, tva) in enumerate(lignes):
+        data.update({f'desc_{i}': d, f'qte_{i}': str(qte), f'pu_{i}': str(pu), f'tva_{i}': str(tva)})
+    data.update(extra)
+    return doc_id(post(c, '/documents/new', data))
+
+
+def regler(did, montant, mode='virement', quand=None, retenue=True, **extra):
+    data = dict({'montant': str(montant), 'mode': mode, 'date_reglement': quand or J.isoformat()}, **extra)
+    if retenue:
+        data['avec_retenue'] = 'on'
+    return post(c, f'/documents/{did}/reglements', data)
+
+
+def lignes_reglement(did):
+    return [(r['mode'], r['montant']) for r in b.rows("SELECT mode, montant FROM reglements WHERE document_id=%s ORDER BY id", (did,))]
+
+
+def m3(x):
+    return round(x, 3)
+
+
+# ═══ 1. RETENUE À LA SOURCE ═══
+# F1 : 2000 HT à 19 % → TVA 380, TTC 2380, timbre 1 → net 2381. Retenue 1,5 % du TTC = 35,700.
+f1 = creer('facture', ALPHA, jour(-40), [('Installation', 1, 2000, 19)], avec_timbre='on', rs_taux='1.5')
+d = b.doc(f1)
+check('F1 : net 2381, retenue attendue 35.700', (m3(d['total_net']), m3(d['rs_attendue'])) == (2381.0, 35.7), (d['total_net'], d['rs_attendue']))
+check('F1 : argent à encaisser 2345.300', m3(d['net_restant']) == 2345.3 and m3(d['reste']) == 2381.0, d['net_restant'])
+t = c.get(f'/documents/{f1}').text
+check('F1 : fiche avec retenue et net après retenue', 'Retenue à la source 1.5 %' in t and '2 345.300' in t and '35.700' in t)
+t = c.get(f'/documents/{f1}/pdf').text
+check('F1 : facture imprimable avec la retenue', 'Retenue à la source 1.5 %' in t and 'À régler après retenue' in t and '2 345.300 TND' in t)
+check('F1 : le montant en lettres reste celui de la facture', 'Deux mille trois cent quatre-vingt-un dinars' in t)
+r = regler(f1, 2345.3, 'cheque', jour(-5), reference='CHQ-001')
+check('F1 : chèque + retenue enregistrés ensemble', lignes_reglement(f1) == [('cheque', 2345.3), ('retenue', 35.7)], lignes_reglement(f1))
+d = b.doc(f1)
+check('F1 : soldée', d['statut'] == 'paye' and abs(d['reste']) < 0.001 and A.vues_documents.etat(d)[0] == 'paye')
+check('F1 : message de confirmation', 'Document soldé' in message(c, r))
+rid = b.one("SELECT id FROM reglements WHERE document_id=%s AND mode='retenue'", (f1,))['id']
+check('vente : pas de certificat à imprimer (il vient du client)', c.get(f'/reglements/{rid}/certificat').status_code == 404)
+
+# F2 : 1000 HT à 19 % → 1190 + timbre 1 = 1191. Retenue 1,5 % × 1190 = 17,850 → à encaisser 1173,150.
+f2 = creer('facture', ALPHA, jour(-40), [('Maintenance', 1, 1000, 19)], avec_timbre='on', rs_taux='1.5')
+regler(f2, 500, 'especes', jour(-5))
+# part = 500 / 1173,15 = 0,426203… → retenue 17,85 × 0,426203 = 7,608
+d = b.doc(f2)
+check('F2 : acompte 500 + retenue proportionnelle 7.608', lignes_reglement(f2) == [('especes', 500.0), ('retenue', 7.608)], lignes_reglement(f2))
+check('F2 : reste 683.392 dont retenue 10.242, à encaisser 673.150',
+      (m3(d['reste']), m3(d['rs_restante']), m3(d['net_restant'])) == (683.392, 10.242, 673.15), (d['reste'], d['rs_restante'], d['net_restant']))
+check('F2 : état partiel ou en retard, non soldée', d['statut'] == 'en_cours' and A.vues_documents.etat(d)[0] in ('partiel', 'retard'))
+regler(f2, 673.15, 'virement', jour(-5))
+d = b.doc(f2)
+check('F2 : solde final, retenue totale exactement 17.850', d['statut'] == 'paye' and m3(d['rs_faite']) == 17.85 and abs(d['reste']) < 0.001, d['rs_faite'])
+
+# F3 : le client paie sans remettre le certificat → la retenue reste à constater
+f3 = creer('facture', ALPHA, jour(-40), [('Audit', 1, 1000, 19)], avec_timbre='on', rs_taux='1.5')
+regler(f3, 1173.15, 'virement', jour(-5), retenue=False)
+d = b.doc(f3)
+check('F3 : payé sans retenue → reste 17.850, plus rien à encaisser', d['statut'] == 'en_cours' and m3(d['reste']) == 17.85 and abs(d['net_restant']) < 0.001, (d['reste'], d['net_restant']))
+r = regler(f3, 18, 'retenue', jour(-1))
+check('règlement supérieur au reste refusé', 'dépasse le reste dû' in message(c, r) and len(lignes_reglement(f3)) == 1)
+r = regler(f3, 0, 'virement'); check('montant nul refusé', 'supérieur à zéro' in message(c, r))
+r = regler(f3, 5, 'bitcoin'); check('mode inconnu refusé', 'Mode de règlement inconnu' in message(c, r))
+regler(f3, 17.85, 'retenue', jour(-1), reference='CERT-77')
+check('F3 : retenue saisie à la main avec son certificat → soldée', b.doc(f3)['statut'] == 'paye'
+      and b.one("SELECT reference FROM reglements WHERE document_id=%s AND mode='retenue'", (f3,))['reference'] == 'CERT-77')
+
+# F4 : marché public, 10000 HT → TVA 1900, TTC 11900, net 11901.
+#      Retenue 1,5 % × 11900 = 178,500 ; retenue de TVA 25 % × 1900 = 475 → à encaisser 11247,500.
+f4 = creer('facture', MIN, jour(-40), [('Marché', 1, 10000, 19)], avec_timbre='on', rs_taux='1.5', rs_tva_taux='25')
+d = b.doc(f4)
+check('F4 : retenue 178.500 + retenue de TVA 475.000', (m3(d['rs_attendue']), m3(d['rs_tva_attendue']), m3(d['net_restant'])) == (178.5, 475.0, 11247.5),
+      (d['rs_attendue'], d['rs_tva_attendue'], d['net_restant']))
+regler(f4, 11247.5, 'virement', jour(-5))
+check('F4 : virement + deux retenues', lignes_reglement(f4) == [('virement', 11247.5), ('retenue', 178.5), ('retenue_tva', 475.0)] and b.doc(f4)['statut'] == 'paye', lignes_reglement(f4))
+
+# Option « timbre dans la base » : 1,5 % × (2380 + 1) = 35,715
+f5 = creer('facture', ALPHA, jour(0), [('Option', 1, 2000, 19)], avec_timbre='on', rs_taux='1.5')
+check('base de la retenue hors timbre par défaut', m3(b.doc(f5)['rs_attendue']) == 35.7)
+b.sql("UPDATE societe SET rs_base_timbre = TRUE")
+check('option : timbre inclus dans la base → 35.715', m3(b.doc(f5)['rs_attendue']) == 35.715, b.doc(f5)['rs_attendue'])
+b.sql("UPDATE societe SET rs_base_timbre = FALSE")
+post(c, f'/documents/{f5}/annuler', {'annuler': '1'})
+r = regler(f5, 10); check('règlement refusé sur un document annulé', 'annulé' in message(c, r))
+
+# Achat A1 : c'est nous qui retenons. 5000 HT → 5950 TTC ; retenue 1 % = 59,500 → à verser 5890,500.
+a1 = creer('achat', BETA, jour(-38), [('Serveur', 1, 5000, 19)], numero='FB-100', rs_taux='1')
+regler(a1, 5890.5, 'virement', jour(-5))
+check('A1 : virement 5890.500 + retenue 59.500', lignes_reglement(a1) == [('virement', 5890.5), ('retenue', 59.5)] and b.doc(a1)['statut'] == 'paye', lignes_reglement(a1))
+ret = b.one("SELECT id, reference FROM reglements WHERE document_id=%s AND mode='retenue'", (a1,))
+check('A1 : numéro de certificat attribué', re.fullmatch(r'RS-\d{4}-\d{5}', ret['reference']) is not None, ret['reference'])
+r = c.get(f"/reglements/{ret['id']}/certificat")
+check('certificat de retenue du fournisseur', r.status_code == 200 and "Certificat de retenue d'impôt" in r.text.replace('&#39;', "'")
+      and 'Fournisseur Beta' in r.text and '59.500' in r.text and '5 950.000' in r.text and '5 890.500' in r.text and ret['reference'] in r.text)
+check('certificat : montant en lettres', 'Cinquante-neuf dinars et cinq cents millimes' in r.text)
+vir = b.one("SELECT id FROM reglements WHERE document_id=%s AND mode='virement'", (a1,))['id']
+check("pas de certificat pour un règlement ordinaire", c.get(f'/reglements/{vir}/certificat').status_code == 404)
+
+# État des retenues : comptées à la date du règlement
+res = contexte(vues_reglements.retenues_periode, J - timedelta(days=6), J - timedelta(days=4))
+subies = m3(sum(x['montant'] for x in res['subies'] if x['mode'] == 'retenue'))
+check('retenues subies sur la période : 35.7 + 17.85 + 178.5 = 232.050', subies == 232.05, subies)
+check('retenue de TVA subie : 475', m3(sum(x['montant'] for x in res['subies'] if x['mode'] == 'retenue_tva')) == 475.0)
+check('retenue opérée sur le fournisseur : 59.500, montant brut retrouvé', [(x['montant'], x['brut']) for x in res['operees']] == [(59.5, 5950.0)], res['operees'])
+check('retenue du lendemain hors période', all(x['reference'] != 'CERT-77' for x in res['subies']))
+t = c.get(f'/retenues?du={jour(-6)}&au={jour(-4)}').text
+check('page des retenues', '232.050' in t and '475.000' in t and '59.500' in t and 'Fournisseur Beta' in t and 'Certificat' in t)
+check('page des retenues : période par défaut', c.get('/retenues').status_code == 200)
+t = c.get(f'/tva?du={jour(-6)}&au={jour(-4)}').text
+check('page TVA : TVA retenue par les clients signalée', 'TVA retenue à la source par vos clients' in t and '475.000' in t)
+
+# ═══ 2. RÈGLEMENTS, ÉCHÉANCIER, RELEVÉ DE COMPTE ═══
+# E1 : 1191 (échue depuis 100 jours) · E2 : 120 dont 20 réglés (échue depuis 10 jours) · E3 : 214 + 1 = 215 (non échue)
+e1 = creer('facture', GAMMA, jour(-130), [('Ancienne prestation', 1, 1000, 19)], avec_timbre='on')
+e2 = creer('facture', GAMMA, jour(-40), [('Petite prestation', 1, 100, 19)], avec_timbre='on')
+e3 = creer('facture', GAMMA, jour(0), [('Prestation récente', 1, 200, 7)], avec_timbre='on')
+regler(e2, 20, 'especes', jour(-3))
+avg = creer('avoir', GAMMA, jour(-2), [('Geste commercial', 1, 50, 0)])
+docs = contexte(vues_reglements.impayes, 'vente')
+check('échéancier : 3 factures, de la plus ancienne à la plus récente', [x['id'] for x in docs] == [e1, e2, e3], [x['numero'] for x in docs])
+check('échéancier : retards et tranches', [(x['jours'], x['tranche'], m3(x['reste'])) for x in docs] == [(100, 'plus', 1191.0), (10, 'j30', 100.0), (-30, 'non_echu', 215.0)],
+      [(x['jours'], x['tranche'], x['reste']) for x in docs])
+t = c.get('/echeancier').text
+check('page échéancier', '1 506.000' in t and '1 291.000' in t and 'Client Gamma' in t and '100 j' in t and 'FA-ANCIENNE-1' not in t)
+check('états affichés : en retard, partiel', A.vues_documents.etat(b.doc(e1))[0] == 'retard' and A.vues_documents.etat(b.doc(e3))[0] == 'en_cours')
+t = c.get('/documents?type=facture&statut=retard&exercice=').text
+check('liste filtrée « en retard »', b.doc(e1)['numero'] in t and b.doc(e2)['numero'] in t and b.doc(e3)['numero'] not in t)
+t = c.get('/').text
+check('tableau de bord : 1 506.000 à encaisser', '1 506.000' in t and '3 facture(s) client non soldée(s)' in t)
+check('échéancier fournisseurs vide', 'Aucune facture fournisseur à payer' in c.get('/echeancier?sens=achat').text)
+
+# Relevé de Gamma : 1191 + 120 − 20 − 50 + 215 = 1456
+ouverture, mouv = contexte(vues_reglements.mouvements_tiers, GAMMA, J - timedelta(days=10), J)
+check('relevé : solde antérieur 1311', ouverture == 1311.0, ouverture)
+check('relevé : règlement, avoir, facture dans la période', [(x['debit'], x['credit'], x['solde']) for x in mouv] == [(0.0, 20.0, 1291.0), (0.0, 50.0, 1241.0), (215.0, 0.0, 1456.0)],
+      [(x['debit'], x['credit'], x['solde']) for x in mouv])
+t = c.get(f'/clients/{GAMMA}/releve?du={jour(-10)}&au={jour(0)}').text
+check('page du relevé de compte', '1 311.000' in t and '1 456.000 TND' in t and 'Solde antérieur' in t and 'Espèces' in t)
+r = c.get(f'/clients/{GAMMA}/releve?du={jour(-10)}&au={jour(0)}&format=xlsx')
+ws = load_workbook(io.BytesIO(r.data)).active
+check('relevé en Excel', r.status_code == 200 and ws.cell(ws.max_row, 1).value == 'Total' and ws.cell(ws.max_row, 6).value == 1456.0
+      and ws.cell(2, 2).value == 'Solde antérieur' and ws.cell(2, 6).value == 1311.0)
+check('relevé en CSV', c.get(f'/clients/{GAMMA}/releve?format=csv').data.startswith(b'\xef\xbb\xbfDate;Libell'))
+check("relevé d'un fournisseur via /clients → 404", c.get(f'/clients/{BETA}/releve').status_code == 404)
+t = c.get('/clients').text
+check('liste des clients : solde de Gamma 1 456.000', '1 456.000' in t and 'RS 1.5 %' in t)
+
+# Suppression et annulation protégées par les règlements
+post(c, f'/documents/{e2}/delete')
+check('document avec règlement non supprimable', b.doc(e2) is not None)
+r = post(c, f'/documents/{e2}/annuler', {'annuler': '1'})
+check('document avec règlement non annulable', b.doc(e2)['statut'] == 'en_cours' and 'porte des règlements' in message(c, r))
+rg = b.one("SELECT id FROM reglements WHERE document_id=%s", (e2,))['id']
+post(c, f'/reglements/{rg}/delete')
+check('règlement supprimé : la facture redevient entièrement due', m3(b.doc(e2)['reste']) == 120.0)
+regler(e2, 20, 'especes', jour(-3))
+post(c, f'/documents/{f1}/delete')
+check('facture soldée par règlements non supprimable', b.doc(f1) is not None)
+
+# Paiement comptant à la saisie : 1000 HT → 1190 ; retenue 1 % = 11,900 → 1178,100 versés
+a2 = creer('achat', BETA, jour(0), [('Câbles', 1, 1000, 19)], numero='FB-101', rs_taux='1', paiement_comptant='especes')
+check('achat payé comptant à la saisie, retenue comprise', lignes_reglement(a2) == [('especes', 1178.1), ('retenue', 11.9)] and b.doc(a2)['statut'] == 'paye', lignes_reglement(a2))
+# Modifier une facture déjà réglée : alerte si les règlements dépassent
+r = post(c, f'/documents/{a2}/edit', {'type': 'achat', 'client_id': BETA, 'exercice': AN, 'date_doc': jour(0), 'numero': 'FB-101', 'rs_taux': '1',
+                                      'desc_0': 'Câbles', 'qte_0': '1', 'pu_0': '500', 'tva_0': '19'})
+check('modification sous le montant réglé : alerte', 'les règlements dépassent' in message(c, r))
+post(c, f'/documents/{a2}/edit', {'type': 'achat', 'client_id': BETA, 'exercice': AN, 'date_doc': jour(0), 'numero': 'FB-101', 'rs_taux': '1',
+                                  'desc_0': 'Câbles', 'qte_0': '1', 'pu_0': '1000', 'tva_0': '19'})
+
+# ═══ 3. EXPORTS ═══
+du, au = jour(-200), jour(0)
+syn = contexte(A.synthese, J - timedelta(days=200), J)
+r = c.get(f'/exports/ventes.xlsx?du={du}&au={au}')
+wb = load_workbook(io.BytesIO(r.data)); ws = wb.active
+entetes = [x.value for x in ws[1]]
+check('journal des ventes : colonnes ventilées par taux', r.status_code == 200 and ws.title == 'Journal des ventes'
+      and all(x in entetes for x in ('Base 0 %', 'Base 7 %', 'Base 19 %', 'TVA 7 %', 'TVA 19 %', 'Timbre', 'Net TTC', 'Retenue à la source', 'Reste dû')), entetes)
+col = {x: i + 1 for i, x in enumerate(entetes)}
+ligne_f1 = next(i for i in range(2, ws.max_row + 1) if ws.cell(i, col['N° pièce']).value == b.doc(f1)['numero'])
+check('journal des ventes : ligne de F1', [ws.cell(ligne_f1, col[k]).value for k in ('Total HT', 'Base 19 %', 'TVA 19 %', 'Timbre', 'Net TTC', 'Retenue à la source', 'Réglé', 'Reste dû')]
+      == [2000.0, 2000.0, 380.0, 1.0, 2381.0, 35.7, 2381.0, 0.0],
+      [ws.cell(ligne_f1, col[k]).value for k in ('Total HT', 'Base 19 %', 'TVA 19 %', 'Timbre', 'Net TTC', 'Retenue à la source', 'Réglé', 'Reste dû')])
+ligne_av = next(i for i in range(2, ws.max_row + 1) if ws.cell(i, col['N° pièce']).value == b.doc(avg)['numero'])
+check("journal des ventes : l'avoir est en négatif", ws.cell(ligne_av, col['Total HT']).value == -50.0 and ws.cell(ligne_av, col['Type']).value == 'Avoir')
+check('journal des ventes : total = HT et TVA de la synthèse', ws.cell(ws.max_row, 1).value == 'Total' and m3(ws.cell(ws.max_row, col['Total HT']).value) == syn['vente']['ht']
+      and m3(ws.cell(ws.max_row, col['Total TVA']).value) == syn['vente']['tva'], (ws.cell(ws.max_row, col['Total HT']).value, syn['vente']))
+check('journal des ventes : facture annulée absente', all(ws.cell(i, col['N° pièce']).value != b.doc(f5)['numero'] for i in range(2, ws.max_row + 1)))
+check('journal des ventes : dates et montants typés', ws.cell(ligne_f1, 1).is_date and ws.cell(ligne_f1, col['Total HT']).data_type == 'n')
+ws = load_workbook(io.BytesIO(c.get(f'/exports/achats.xlsx?du={du}&au={au}').data)).active
+check('journal des achats : total = synthèse', m3(ws.cell(ws.max_row, 6).value) == syn['achat']['ht'] and ws.cell(1, 4).value == 'Fournisseur', ws.cell(ws.max_row, 6).value)
+ws = load_workbook(io.BytesIO(c.get(f'/exports/tva.xlsx?du={du}&au={au}').data)).active
+check('état de TVA : dernière ligne = solde', ws.cell(ws.max_row, 1).value == ('TVA à payer' if syn['solde'] >= 0 else 'Crédit de TVA') and m3(ws.cell(ws.max_row, 4).value) == abs(syn['solde']),
+      (ws.cell(ws.max_row, 1).value, ws.cell(ws.max_row, 4).value, syn['solde']))
+ws = load_workbook(io.BytesIO(c.get(f'/exports/reglements.xlsx?du={du}&au={au}').data)).active
+attendu = b.one("""SELECT COUNT(*) AS n,
+                          COALESCE(SUM(r.montant) FILTER (WHERE d.type = 'facture'), 0) AS enc,
+                          COALESCE(SUM(r.montant) FILTER (WHERE d.type = 'achat'), 0) AS dec
+                   FROM reglements r JOIN documents d ON d.id = r.document_id WHERE r.date_reglement BETWEEN %s AND %s""", (du, au))
+check('journal des règlements : nombre de lignes et totaux', ws.max_row == attendu['n'] + 2 and m3(ws.cell(ws.max_row, 8).value) == m3(attendu['enc'])
+      and m3(ws.cell(ws.max_row, 9).value) == m3(attendu['dec']), (ws.max_row, attendu))
+ws = load_workbook(io.BytesIO(c.get(f'/exports/retenues.xlsx?du={jour(-6)}&au={jour(-4)}').data)).active
+check('export des retenues : 232.05 + 475 + 59.5 = 766.550', m3(ws.cell(ws.max_row, 10).value) == 766.55, ws.cell(ws.max_row, 10).value)
+ws = load_workbook(io.BytesIO(c.get('/exports/echeancier.xlsx').data)).active
+check("export de l'échéancier : reste dû total 1506", m3(ws.cell(ws.max_row, 10).value) == 1506.0, ws.cell(ws.max_row, 10).value)
+wb = load_workbook(io.BytesIO(c.get(f'/exports/tout.xlsx?du={du}&au={au}').data))
+check('classeur complet : 6 feuilles', wb.sheetnames == ['Journal des ventes', 'Journal des achats', 'État de TVA', 'Règlements', 'Retenues à la source', 'Échéancier'], wb.sheetnames)
+r = c.get(f'/exports/ventes.csv?du={du}&au={au}')
+csv_texte = r.data.decode('utf-8')
+check('CSV : marque UTF-8, point-virgule, virgule décimale', r.data.startswith(b'\xef\xbb\xbf') and 'Date;N° pièce;Type;Client' in csv_texte and ';2381,000;' in csv_texte, csv_texte[:120])
+check('CSV : téléchargement nommé', 'attachment' in r.headers['Content-Disposition'] and '.csv' in r.headers['Content-Disposition'])
+check('export inconnu ou format interdit → 404', c.get('/exports/secret.xlsx').status_code == 404 and c.get('/exports/tout.csv').status_code == 404
+      and c.get('/exports/ventes.exe').status_code == 404)
+check('page des exports', c.get('/exports').status_code == 200)
+check('exports notés dans le journal de sécurité', b.one("SELECT COUNT(*) n FROM journal WHERE action='Export'")['n'] >= 8)
+# Un nom de client qui ressemble à une formule ne doit jamais devenir une formule dans Excel
+post(c, '/clients/new', {'raison_sociale': '=HYPERLINK("http://pirate.example";"cliquez")', 'email': 'f@exemple.tn'})
+piege = b.one("SELECT id FROM tiers WHERE raison_sociale LIKE '=HYPERLINK%%'")['id']
+fp = creer('facture', piege, jour(0), [('=1+1', 1, 10, 19)])
+ws = load_workbook(io.BytesIO(c.get(f'/exports/ventes.xlsx?du={du}&au={au}').data)).active
+cellule = next(ws.cell(i, col['Client']) for i in range(2, ws.max_row + 1) if ws.cell(i, col['N° pièce']).value == b.doc(fp)['numero'])
+check('Excel : nom de client « =HYPERLINK… » gardé comme texte', cellule.data_type == 's' and cellule.value.startswith('=HYPERLINK'), (cellule.data_type, cellule.value))
+check("CSV : le même nom est précédé d'une apostrophe", "'=HYPERLINK" in c.get(f'/exports/ventes.csv?du={du}&au={au}').data.decode('utf-8'))
+post(c, f'/documents/{fp}/annuler', {'annuler': '1'})
+
+# ═══ 4. CATALOGUE D'ARTICLES ═══
+post(c, '/articles/new', {'designation': 'Switch 24 ports', 'reference': 'SW24', 'prix_vente': '620', 'prix_achat': '480,500', 'tva': '19', 'unite': 'pièce', 'actif': 'on'})
+post(c, '/articles/new', {'designation': 'Formation (la journée)', 'prix_vente': '250', 'prix_achat': '0', 'tva': '7', 'actif': 'on'})
+post(c, '/articles/new', {'designation': 'Ancien modèle', 'prix_vente': '99', 'tva': '19'})
+r = post(c, '/articles/new', {'designation': '  ', 'prix_vente': '10'})
+check('article sans désignation refusé', 'désignation est obligatoire' in r.text and b.one("SELECT COUNT(*) n FROM articles")['n'] == 3)
+sw = b.one("SELECT * FROM articles WHERE reference='SW24'")
+check('article enregistré (virgule décimale acceptée)', (sw['prix_vente'], sw['prix_achat'], sw['tva'], sw['actif']) == (620.0, 480.5, 19.0, True), sw)
+t = c.get('/articles').text
+check('liste du catalogue', 'Switch 24 ports' in t and 'Formation (la journée)' in t and 'Masqué' in t)
+t = c.get('/articles?q=sw24').text
+check('recherche dans le catalogue', 'Switch 24 ports' in t and 'Formation' not in t)
+check("recherche avec caractères spéciaux sans erreur", c.get("/articles?q=%25'%3B--").status_code == 200)
+t = c.get('/documents/new?type=facture').text
+check('saisie de facture : catalogue proposé au prix de vente', '"d": "Switch 24 ports"' in t and '"pu": 620.0' in t and 'list="catalogue"' in t and 'Ancien modèle' not in t)
+t = c.get('/documents/new?type=achat').text
+check("saisie d'achat : catalogue proposé au prix d'achat", '"pu": 480.5' in t)
+post(c, f"/articles/{sw['id']}/edit", {'designation': 'Switch 24 ports Gigabit', 'reference': 'SW24', 'prix_vente': '650', 'prix_achat': '480.5', 'tva': '19', 'actif': 'on'})
+check('article modifié', b.one("SELECT designation, prix_vente FROM articles WHERE id=%s", (sw['id'],)) == {'designation': 'Switch 24 ports Gigabit', 'prix_vente': 650.0})
+check("formulaire d'article", c.get(f"/articles/{sw['id']}/edit").status_code == 200 and c.get('/articles/new').status_code == 200)
+vieux = b.one("SELECT id FROM articles WHERE designation='Ancien modèle'")['id']
+post(c, f'/articles/{vieux}/delete')
+check('article supprimé du catalogue', b.one("SELECT COUNT(*) n FROM articles")['n'] == 2)
+
+# ═══ 5. BONS DE COMMANDE ET DE LIVRAISON ═══
+avant = contexte(A.synthese, J - timedelta(days=200), J)
+dv = creer('devis', ALPHA, jour(0), [('Switch 24 ports Gigabit', 2, 650, 19), ('Formation (la journée)', 1, 250, 7)], notes='Projet réseau')
+bc = doc_id(post(c, f'/documents/{dv}/transformer/commande'))
+bl = doc_id(post(c, f'/documents/{bc}/transformer/livraison'))
+fc = doc_id(post(c, f'/documents/{bl}/transformer/facture'))
+num = {k: b.doc(v)['numero'] for k, v in (('dv', dv), ('bc', bc), ('bl', bl), ('fc', fc))}
+check('chaîne devis → commande → livraison → facture : numéros', (num['dv'], num['bc'], num['bl']) == (f'DEV-{AN}-0001', f'BC-{AN}-0001', f'BL-{AN}-0001') and num['fc'].startswith(f'FA-{AN}-'), num)
+check('chaîne : chaque document garde son origine', (b.doc(bc)['origine_id'], b.doc(bl)['origine_id'], b.doc(fc)['origine_id']) == (dv, bc, bl))
+check('chaîne : les documents sources sont « traités »', [b.doc(x)['statut'] for x in (dv, bc, bl)] == ['valide'] * 3 and A.vues_documents.etat(b.doc(bc)) == ('valide', 'Traité'))
+d = b.doc(fc)
+# 2 × 650 = 1300 à 19 % → 247 ; 250 à 7 % → 17,5 ; TTC 1814,5 ; timbre 1 → 1815,5
+check('facture issue de la chaîne : lignes, notes, timbre et retenue du client', (m3(d['total_ht']), m3(d['total_net']), d['notes'], d['rs_taux']) == (1550.0, 1815.5, 'Projet réseau', 1.5),
+      (d['total_ht'], d['total_net'], d['notes'], d['rs_taux']))
+check('bon de livraison : sans timbre', b.doc(bl)['timbre'] == 0)
+apres = contexte(A.synthese, J - timedelta(days=200), J)
+check('les bons ne changent pas la TVA ; seule la facture compte', m3(apres['vente']['ht'] - avant['vente']['ht']) == 1550.0 and m3(apres['vente']['tva'] - avant['vente']['tva']) == 264.5,
+      (apres['vente'], avant['vente']))
+t = c.get(f'/documents/{bl}/pdf').text
+check('bon de livraison imprimé sans prix, avec « reçu par »', 'Bon de livraison' in t and 'Reçu par' in t and 'Livré à :' in t and '650.000' not in t and 'Net à payer' not in t and 'P.U. HT' not in t)
+t = c.get(f'/documents/{bl}/pdf?prix=1').text
+check('bon de livraison avec prix sur demande', '650.000' in t and 'P.U. HT' in t)
+t = c.get(f'/documents/{bc}/pdf').text
+check('bon de commande client imprimable', 'Bon de commande' in t and 'Total TTC' in t and '1 814.500' in t)
+t = c.get(f'/documents/{bc}').text
+check('fiche : documents liés affichés', num['dv'] in t and num['bl'] in t and 'Créé à partir de' in t and 'Documents liés' in t)
+check('transformations interdites → 400', post(c, f'/documents/{bl}/transformer/commande').status_code == 400 and post(c, f'/documents/{fc}/transformer/devis').status_code == 400
+      and post(c, f'/documents/{dv}/transformer/achat').status_code == 400)
+post(c, '/parametres', {'raison_sociale': 'D-Technology', 'matricule_fiscal': '1234567A/A/M/000', 'adresse': '12 rue du Lac, Tunis', 'email': 'contact@exemple.tn',
+                        'tel': '+216 71 000 000', 'rib': 'Banque — 08 000 000123', 'timbre': '1.000', 'exercice_courant': AN, 'prefix_livraison': 'LIV-x!'})
+check('préfixe du bon de livraison modifiable (nettoyé)', b.one("SELECT prefix_livraison p FROM societe")['p'] == 'LIVx'
+      and f'LIVx-{AN}-0002' in c.get('/documents/new?type=livraison').text)
+
+# Bon de commande fournisseur → facture d'achat (le numéro du fournisseur reste à saisir)
+bcf = creer('commande_achat', BETA, jour(0), [('Switch 24 ports Gigabit', 5, 480.5, 19)], notes='Livraison sous 8 jours')
+check('bon de commande fournisseur numéroté', b.doc(bcf)['numero'] == f'BCF-{AN}-0001')
+t = c.get(f'/documents/{bcf}/pdf').text
+check('bon de commande fournisseur imprimable', 'Bon de commande fournisseur' in t and 'Fournisseur :' in t and 'Fournisseur Beta' in t and 'Informations de paiement' not in t)
+r = post(c, f'/documents/{bcf}/transformer/achat')
+check("vers la facture d'achat : passage par la saisie", r.status_code == 302 and r.headers['Location'] == f'/documents/new?type=achat&depuis={bcf}')
+t = c.get(r.headers['Location']).text
+check("saisie de la facture d'achat préremplie", 'Switch 24 ports Gigabit' in t and 'value="480.500"' in t and re.search(r'<option value="%d"[^>]*selected' % BETA, t) is not None
+      and f'name="origine_id" value="{bcf}"' in t and 'Livraison sous 8 jours' in t)
+fa_achat = creer('achat', BETA, jour(0), [('Switch 24 ports Gigabit', 5, 480.5, 19)], numero='FB-102', origine_id=str(bcf))
+check("facture d'achat rattachée au bon de commande, qui devient « traité »", b.doc(fa_achat)['origine_id'] == bcf and b.doc(bcf)['statut'] == 'valide')
+check('origine incohérente ignorée', b.doc(creer('devis', ALPHA, jour(0), [('X', 1, 1, 19)], origine_id=str(fc)))['origine_id'] is None)
+for t_ in ('commande', 'livraison', 'commande_achat'):
+    check(f'liste des {t_}', c.get(f'/documents?type={t_}').status_code == 200 and c.get(f'/documents?type={t_}&statut=valide').status_code == 200)
+
+# ═══ 7. PIÈCES JOINTES ═══
+PDF = b'%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n'
+PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
+envoi = lambda did, *fich: post(c, f'/documents/{did}/pieces', {'pieces': [(io.BytesIO(d), n) for n, d in fich]}, content_type='multipart/form-data')
+r = envoi(a1, ('facture FB-100.pdf', PDF))
+p = b.one("SELECT id, nom, mime, taille, ajoute_par FROM pieces WHERE document_id=%s", (a1,))
+check('facture du fournisseur jointe', p is not None and (p['nom'], p['mime'], p['taille'], p['ajoute_par']) == ('facture FB-100.pdf', 'application/pdf', len(PDF), 'admin'), p)
+t = c.get(f'/documents/{a1}').text
+check('pièce affichée sur la fiche', 'facture FB-100.pdf' in t and f'/pieces/{p["id"]}' in t)
+r = c.get(f'/pieces/{p["id"]}')
+check('pièce consultable, contenu identique', r.status_code == 200 and r.data == PDF and r.mimetype == 'application/pdf' and 'inline' in r.headers['Content-Disposition']
+      and r.headers.get('X-Content-Type-Options') == 'nosniff', r.headers.get('Content-Disposition'))
+check('pièce téléchargeable', 'attachment' in c.get(f'/pieces/{p["id"]}?dl=1').headers['Content-Disposition'])
+check('pièce inaccessible sans connexion', A.app.test_client().get(f'/pieces/{p["id"]}').status_code == 302)
+r = envoi(a1, ('virus.pdf', b'MZ\x90\x00' + b'\x00' * 50), ('page.html', b'<html><script>alert(1)</script>'), ('dessin.svg', b'<svg xmlns="http://www.w3.org/2000/svg"/>'), ('vide.pdf', b''))
+t = message(c, r)
+check('exécutable, HTML, SVG et fichier vide refusés', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a1,))['n'] == 1 and t.count('refusé') >= 4)
+r = envoi(a1, ('../../etc/passwd.png', PNG), ('فاتورة.jpeg', b'\xff\xd8\xff\xe0' + b'\x00' * 20))
+noms = [x['nom'] for x in b.rows("SELECT nom FROM pieces WHERE document_id=%s ORDER BY id", (a1,))]
+check('noms de fichiers nettoyés, extension réelle', noms == ['facture FB-100.pdf', 'passwd.png', 'فاتورة.jpg'], noms)
+r = envoi(a1, ('gros.pdf', b'%PDF-1.4' + b'0' * (10 * 1024 * 1024)))
+check('fichier de plus de 10 Mo refusé', 'dépasse 10 Mo' in message(c, r) and b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a1,))['n'] == 3)
+r = envoi(a1, ('a.pdf', b'%PDF-1.4' + b'0' * (9 * 1024 * 1024)), ('b.pdf', b'%PDF-1.4' + b'0' * (9 * 1024 * 1024)))
+check('envoi de plus de 16 Mo : refus propre', r.status_code == 302 and 'trop volumineux' in c.get('/').text and b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a1,))['n'] == 3, r.status_code)
+# À la saisie d'une facture d'achat
+data = {'type': 'achat', 'client_id': BETA, 'exercice': AN, 'date_doc': jour(0), 'numero': 'FB-103', 'desc_0': 'Avec scan', 'qte_0': '1', 'pu_0': '10', 'tva_0': '19',
+        'pieces': [(io.BytesIO(PNG), 'scan.png'), (io.BytesIO(PDF), 'bon.pdf')]}
+a3 = doc_id(post(c, '/documents/new', data, content_type='multipart/form-data'))
+check('pièces jointes dès la saisie de la facture', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a3,))['n'] == 2)
+r = envoi(a3, *[(f'p{i}.png', PNG) for i in range(20)])
+check('20 pièces au maximum par document', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a3,))['n'] == 20 and 'au maximum' in message(c, r))
+pid = b.one("SELECT id FROM pieces WHERE document_id=%s ORDER BY id LIMIT 1", (a3,))['id']
+post(c, f'/pieces/{pid}/delete')
+check('pièce supprimée', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a3,))['n'] == 19)
+post(c, f'/documents/{a3}/delete')
+check('supprimer le document supprime ses pièces', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a3,))['n'] == 0 and b.doc(a3) is None)
+check('pièce inexistante → 404', c.get('/pieces/999999').status_code == 404)
+# Compte en lecture seule : consulte, n'ajoute pas
+post(c, '/utilisateurs/new', {'username': 'lina', 'role': 'lecture', 'password': 'Lecture-Code-11', 'confirmation': 'Lecture-Code-11'})
+post(c, '/utilisateurs/new', {'username': 'sami', 'role': 'utilisateur', 'password': 'Saisie-Code-22', 'confirmation': 'Saisie-Code-22'})
+b.sql("UPDATE users SET doit_changer = FALSE")
+lec, usr = b.client('lina', 'Lecture-Code-11'), b.client('sami', 'Saisie-Code-22')
+check('lecture seule : consulte pièce, relevé, export', lec.get(f'/pieces/{p["id"]}').status_code == 200 and lec.get(f'/clients/{GAMMA}/releve').status_code == 200
+      and lec.get(f'/exports/ventes.xlsx?du={du}&au={au}').status_code == 200)
+post(lec, f'/documents/{a1}/pieces', {'pieces': [(io.BytesIO(PDF), 'x.pdf')]}, content_type='multipart/form-data')
+post(lec, f'/documents/{e1}/reglements', {'montant': '10', 'mode': 'especes'})
+post(lec, '/articles/new', {'designation': 'Interdit'})
+post(lec, f'/documents/{e1}/envoyer', {'a': 'x@exemple.tn'})
+check('lecture seule : ni pièce, ni règlement, ni article, ni e-mail', b.one("SELECT COUNT(*) n FROM pieces WHERE document_id=%s", (a1,))['n'] == 3
+      and m3(b.doc(e1)['regle']) == 0 and b.one("SELECT COUNT(*) n FROM articles WHERE designation='Interdit'")['n'] == 0 and b.one("SELECT COUNT(*) n FROM envois")['n'] == 0)
+
+# ═══ 6. E-MAILS ET RELANCES ═══
+class Boite:
+    def __init__(self):
+        self.recus = []
+
+    async def handle_DATA(self, serveur, session, enveloppe):
+        self.recus.append(enveloppe)
+        return '250 Message accepté'
+
+    def dernier(self):
+        e = self.recus[-1]
+        return e, email.message_from_bytes(e.content, policy=email.policy.default)
+
+
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    PORT = s.getsockname()[1]
+boite = Boite()
+smtp = Controller(boite, hostname='127.0.0.1', port=PORT)
+smtp.start()
+
+t = c.get(f'/documents/{e1}').text
+check("sans réglage : l'envoi renvoie vers les paramètres", "n'est pas encore configuré" in t.replace('&#39;', "'"))
+r = post(c, f'/documents/{e1}/envoyer', {'a': 'gamma@exemple.tn'})
+check('envoi refusé tant que le serveur est absent', 'pas configuré' in message(c, r) and not boite.recus)
+REGLAGES = {'smtp_host': '127.0.0.1', 'smtp_port': str(PORT), 'smtp_securite': 'aucune', 'smtp_user': '', 'smtp_password': 'secret-smtp-123',
+            'email_expediteur': 'facturation@exemple.tn', 'email_copie': 'archive@exemple.tn',
+            'relance_delai': '7', 'relance_intervalle': '15', 'relance_max': '2'}
+post(c, '/parametres/email', REGLAGES)
+soc = b.one("SELECT smtp_host, smtp_port, smtp_password, email_copie, relance_active FROM societe")
+check("réglages d'e-mail enregistrés", (soc['smtp_host'], soc['smtp_port'], soc['email_copie'], soc['relance_active']) == ('127.0.0.1', PORT, 'archive@exemple.tn', False), soc)
+t = c.get('/parametres').text
+check('mot de passe du serveur jamais réaffiché', 'secret-smtp-123' not in t and 'inchangé' in t)
+post(c, '/parametres/email', dict(REGLAGES, smtp_password=''))
+check('mot de passe conservé quand le champ reste vide', b.one("SELECT smtp_password p FROM societe")['p'] == 'secret-smtp-123')
+r = post(c, '/parametres/email', dict(REGLAGES, email_copie='pas une adresse'))
+check('adresse de copie invalide refusée', 'invalide' in message(c, r) and b.one("SELECT email_copie e FROM societe")['e'] == 'archive@exemple.tn')
+r = post(c, '/parametres/email', dict(REGLAGES, smtp_host='smtp.exemple.tn; rm -rf /'))
+check('nom de serveur invalide refusé', b.one("SELECT smtp_host h FROM societe")['h'] == '127.0.0.1')
+check("réglages d'e-mail réservés à l'administrateur", post(usr, '/parametres/email', dict(REGLAGES, smtp_host='pirate.example')).status_code == 302
+      and b.one("SELECT smtp_host h FROM societe")['h'] == '127.0.0.1')
+
+r = post(c, '/parametres/email-test', {'a': 'moi@exemple.tn'})
+env, msg = boite.dernier()
+check("message d'essai reçu", 'envoyé à moi@exemple.tn' in message(c, r) and env.rcpt_tos == ['moi@exemple.tn'] and 'Essai' in msg['Subject']
+      and 'facturation@exemple.tn' in msg['From'] and 'D-Technology' in msg['From'], (env.rcpt_tos, msg['Subject'], msg['From']))
+
+# Envoi d'une facture avec son PDF
+n_avant = len(boite.recus)
+r = post(c, f'/documents/{e1}/envoyer', {'a': 'gamma@exemple.tn; compta@gamma.tn', 'objet': 'Votre facture', 'message': 'Bonjour,\nci-joint.', 'copie': 'on'})
+env, msg = boite.dernier()
+pj = list(msg.iter_attachments())
+check('facture envoyée : destinataires et copie cachée', len(boite.recus) == n_avant + 1 and sorted(env.rcpt_tos) == ['archive@exemple.tn', 'compta@gamma.tn', 'gamma@exemple.tn']
+      and 'archive' not in str(msg['To']) and msg['Bcc'] is None, (env.rcpt_tos, msg['To']))
+check('facture envoyée : objet, message, réponse à', msg['Subject'] == 'Votre facture' and 'ci-joint' in msg.get_body().get_content() and msg['Reply-To'] == 'contact@exemple.tn')
+pdf_e1 = pj[0].get_content() if pj else b''
+check('facture envoyée : PDF joint et nommé', len(pj) == 1 and pj[0].get_content_type() == 'application/pdf' and pj[0].get_filename() == f"Facture-{b.doc(e1)['numero']}.pdf"
+      and pdf_e1[:5] == b'%PDF-', [x.get_filename() for x in pj])
+lecteur = PdfReader(io.BytesIO(pdf_e1))
+texte = lecteur.pages[0].extract_text()
+boite_page = lecteur.pages[0].mediabox
+check('PDF : une page A4', len(lecteur.pages) == 1 and abs(float(boite_page.width) - 595.3) < 1.5 and abs(float(boite_page.height) - 841.9) < 1.5, (len(lecteur.pages), boite_page))
+check('PDF : contenu de la facture', b.doc(e1)['numero'] in texte and 'Client Gamma' in texte and '191.000' in texte and 'Ancienne prestation' in texte, texte[:300])
+check('envoi noté sur la fiche et dans le journal', 'gamma@exemple.tn' in c.get(f'/documents/{e1}').text and b.one("SELECT COUNT(*) n FROM envois WHERE document_id=%s AND ok", (e1,))['n'] == 1
+      and b.one("SELECT COUNT(*) n FROM journal WHERE action='E-mail'")['n'] == 1)
+# Modèle par défaut : objet et message proposés
+t = c.get(f'/documents/{e1}').text
+check('message proposé par défaut', f"Facture n° {b.doc(e1)['numero']} — D-Technology" in t and 'Veuillez trouver ci-joint notre facture' in t and '1 191.000 TND' in t)
+# Adresses invalides et tentative d'injection d'en-tête
+n_avant = len(boite.recus)
+r = post(c, f'/documents/{e1}/envoyer', {'a': 'pas-une-adresse'})
+check('adresse invalide : rien ne part', 'invalide' in message(c, r) and len(boite.recus) == n_avant)
+r = post(c, f'/documents/{e1}/envoyer', {'a': 'gamma@exemple.tn', 'objet': 'Sujet\r\nBcc: pirate@pirate.example\r\nX-Pirate: 1', 'message': 'x'})
+env, msg = boite.dernier()
+check("injection d'en-tête neutralisée", env.rcpt_tos == ['gamma@exemple.tn'] and msg['X-Pirate'] is None and msg['Bcc'] is None and '\n' not in msg['Subject'], (env.rcpt_tos, msg['Subject']))
+check("un achat ne s'envoie pas", 'non émis' in message(c, post(c, f'/documents/{a1}/envoyer', {'a': 'beta@exemple.tn'})).replace('n&#39;est pas émis', 'non émis'))
+# PDF téléchargé, facture en arabe, bon de livraison
+r = c.get(f'/documents/{e1}/fichier.pdf')
+check('PDF téléchargeable depuis la fiche', r.status_code == 200 and r.mimetype == 'application/pdf' and r.data[:5] == b'%PDF-' and 'attachment' in r.headers['Content-Disposition'])
+post(c, f'/documents/{e3}/edit', {'type': 'facture', 'client_id': GAMMA, 'exercice': AN, 'date_doc': jour(0), 'avec_timbre': 'on', 'langue': 'ar',
+                                  'desc_0': 'Prestation récente', 'qte_0': '1', 'pu_0': '200', 'tva_0': '7'})
+r = c.get(f'/documents/{e3}/fichier.pdf')
+texte = PdfReader(io.BytesIO(r.data)).pages[0].extract_text()
+check('français seulement : le PDF est en français même si « arabe » est demandé', r.status_code == 200 and 'FACTURÉ À' in texte.upper() and 'NET À PAYER' in texte.upper()
+      and not re.search('[\u0600-\u06FF]', texte) and b.one("SELECT langue FROM documents WHERE id=%s", (e3,))['langue'] == 'fr', texte[:200])
+r = c.get(f'/documents/{bl}/fichier.pdf')
+texte = PdfReader(io.BytesIO(r.data)).pages[0].extract_text()
+check('PDF du bon de livraison : sans prix', 'Switch 24 ports Gigabit' in texte and '650.000' not in texte and 'P.U.' not in texte
+      and 'reçupar' in texte.lower().replace(' ', ''), texte[:300])
+# Mise en page : une facture courante tient sur une page, une longue passe proprement sur deux
+f6 = creer('facture', ALPHA, jour(0), [(f'Prestation numéro {i + 1}', 1, 100 + i, 7 if i % 2 else 19) for i in range(6)],
+           avec_timbre='on', rs_taux='1.5', notes='Objet : contrat annuel de maintenance.')
+lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{f6}/fichier.pdf').data))
+texte = lecteur.pages[0].extract_text()
+check('PDF : 6 lignes, 2 taux de TVA, retenue et notes sur une seule page', len(lecteur.pages) == 1, len(lecteur.pages))
+check('PDF : retenue et montant en lettres présents', 'Retenue à la source 1.5 %' in texte and 'après retenue' in texte and 'dinars' in texte, texte[-400:])
+f30 = creer('facture', ALPHA, jour(0), [(f'Ligne {i + 1}', 1, 10, 19) for i in range(30)], avec_timbre='on')
+lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{f30}/fichier.pdf').data))
+texte = '\n'.join(pg.extract_text() for pg in lecteur.pages)
+check('PDF : 30 lignes sur deux pages, aucune ligne perdue', len(lecteur.pages) == 2 and all(f'Ligne {i + 1}\n' in texte or f'Ligne {i + 1} ' in texte for i in range(30)), len(lecteur.pages))
+for x in (f6, f30):
+    post(c, f'/documents/{x}/annuler', {'annuler': '1'})          # hors du périmètre des relances testées plus bas
+r = post(c, f'/documents/{bcf}/envoyer', {'a': 'beta@exemple.tn'})
+env, msg = boite.dernier()
+check('bon de commande envoyé au fournisseur', env.rcpt_tos == ['beta@exemple.tn'] and 'Bon de commande fournisseur' in msg['Subject']
+      and list(msg.iter_attachments())[0].get_filename() == f'Bon-de-commande-fournisseur-BCF-{AN}-0001.pdf', (msg['Subject'], [x.get_filename() for x in msg.iter_attachments()]))
+# Serveur d'envoi en panne
+b.sql("UPDATE societe SET smtp_port = 1")
+r = post(c, f'/documents/{e1}/envoyer', {'a': 'gamma@exemple.tn'})
+check('serveur injoignable : échec expliqué et noté', 'non envoyé' in message(c, r) and b.one("SELECT COUNT(*) n FROM envois WHERE document_id=%s AND NOT ok", (e1,))['n'] == 1)
+b.sql("UPDATE societe SET smtp_port = %s", (PORT,))
+b.sql("DELETE FROM envois")
+
+# Relances automatiques : E1 (100 j de retard) et E2 (10 j) ; E3 non échue ; F2… soldées
+post(c, f'/documents/{fc}/annuler', {'annuler': '1'})     # la facture de la chaîne sort du périmètre
+r = post(c, '/relances/executer')
+check('relances désactivées : rien ne part', 'désactivées' in message(c, r) and b.one("SELECT COUNT(*) n FROM envois")['n'] == 0)
+check('relances réservées à un administrateur', post(usr, '/relances/executer').status_code == 302 and 'réservée aux administrateurs' in usr.get('/').text)
+post(c, '/parametres/email', dict(REGLAGES, smtp_password='', relance_active='on'))
+# Hors périmètre : client sans adresse, client qui refuse les relances, facture dont seule la retenue reste due
+sm = creer('facture', SANS, jour(-60), [('Sans mail', 1, 100, 19)])
+b.sql("UPDATE tiers SET sans_relance = TRUE WHERE id=%s", (MIN,))
+refus = creer('facture', MIN, jour(-60), [('Refus de relance', 1, 100, 19)])
+ret_seule = creer('facture', ALPHA, jour(-60), [('Retenue seule', 1, 1000, 19)], rs_taux='1.5')
+regler(ret_seule, 1172.15, 'virement', jour(-2), retenue=False)        # 1190 − 17,85 : seule la retenue reste due
+n_avant = len(boite.recus)
+r = post(c, '/relances/executer')
+t = message(c, r)
+recues = boite.recus[n_avant:]
+check('1re passe : 2 relances (E1 et E2)', '2 relance(s) envoyée(s)' in t and len(recues) == 2, t[t.find('Relances'):t.find('Relances') + 160])
+dest = sorted(tuple(sorted(e.rcpt_tos)) for e in recues)
+check('relances adressées au client, copie à la société', dest == [('archive@exemple.tn', 'gamma@exemple.tn')] * 2, dest)
+msg = email.message_from_bytes(recues[0].content, policy=email.policy.default)
+corps = msg.get_body().get_content()
+check('relance : objet, montant restant, facture jointe', 'Rappel : facture n°' in msg['Subject'] and b.doc(e1)['numero'] in msg['Subject'] and '1 191.000 TND' in corps
+      and 'arrivée à échéance' in corps and len(list(msg.iter_attachments())) == 1, (msg['Subject'], corps[:200]))
+check('relances notées', b.one("SELECT COUNT(*) n FROM envois WHERE genre='relance' AND ok")['n'] == 2 and b.one("SELECT COUNT(*) n FROM journal WHERE action='Relances'")['n'] >= 1)
+n_avant = len(boite.recus)
+bilan = contexte(vues_courriel.executer_relances)
+check("2e passe le même jour : rien (intervalle de 15 jours)", (bilan['envoyees'], bilan['ignorees']) == (0, 2) and len(boite.recus) == n_avant, bilan)
+bilan = contexte(vues_courriel.executer_relances, J + timedelta(days=14))
+check('14 jours après : toujours rien', bilan['envoyees'] == 0, bilan)
+bilan = contexte(vues_courriel.executer_relances, J + timedelta(days=16))
+check('16 jours après : 2e relance pour E1 et E2', bilan['envoyees'] == 2 and len(boite.recus) == n_avant + 2, bilan)
+# 40 jours après : E1 et E2 ont atteint le maximum (2) ; E3 est échue depuis 10 jours → 1re relance
+bilan = contexte(vues_courriel.executer_relances, J + timedelta(days=40))
+env, msg = boite.dernier()
+check('40 jours après : maximum atteint pour E1 et E2, 1re relance de E3', (bilan['envoyees'], bilan['ignorees']) == (1, 2) and b.doc(e3)['numero'] in msg['Subject'], (bilan, msg['Subject']))
+check('jamais relancés : sans adresse, refus du client, retenue seule', b.one("SELECT COUNT(*) n FROM envois WHERE document_id IN (%s, %s, %s)", (sm, refus, ret_seule))['n'] == 0)
+# Une facture payée entre-temps n'est plus relancée
+b.sql("DELETE FROM envois")
+regler(e1, 1191, 'virement')
+bilan = contexte(vues_courriel.executer_relances)
+check('facture payée : plus de relance', bilan['envoyees'] == 1 and b.one("SELECT COUNT(*) n FROM envois WHERE document_id=%s", (e1,))['n'] == 0, bilan)
+r = post(c, f'/documents/{e1}/relancer')
+check('relance manuelle refusée sur une facture soldée', 'non soldée' in message(c, r))
+n_avant = len(boite.recus)
+r = post(c, f'/documents/{e3}/relancer')
+check('relance manuelle immédiate', 'Relance de la facture' in message(c, r) and len(boite.recus) == n_avant + 1)
+# Le service automatique (relances.py) s'exécute dans un processus à part
+b.sql("DELETE FROM envois")
+n_avant = len(boite.recus)
+p = subprocess.run([sys.executable, os.path.join(RACINE, 'relances.py')], cwd=RACINE, capture_output=True, text=True, encoding='utf-8',
+                   env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1'), timeout=180)
+check('service de relances (relances.py) : une passe complète', p.returncode == 0 and 'relance(s) envoyée(s)' in p.stdout and len(boite.recus) > n_avant, (p.returncode, p.stdout[-200:], p.stderr[-300:]))
+check('relances du service notées « automate »', b.one("SELECT COUNT(*) n FROM envois WHERE envoye_par='automate' AND ok")['n'] == len(boite.recus) - n_avant)
+# Panne du serveur pendant une passe : arrêt après 3 échecs, sans plantage
+b.sql("DELETE FROM envois")
+for i in range(4):
+    creer('facture', GAMMA, jour(-80), [(f'Impayée {i}', 1, 10, 19)])
+b.sql("UPDATE societe SET smtp_port = 1")
+bilan = contexte(vues_courriel.executer_relances)
+check('serveur en panne : arrêt après 3 échecs consécutifs', bilan['erreurs'] == 3 and bilan['envoyees'] == 0 and 'Arrêt' in bilan['message'], bilan)
+b.sql("UPDATE societe SET smtp_port = %s", (PORT,))
+# Depuis l'écran, les relances partent par lots : ici 1 sur les 5 à faire (4 impayées + E2)
+bilan = contexte(vues_courriel.executer_relances, None, 1)
+check('relances par lots : 1 envoyée, 4 restantes annoncées', (bilan['envoyees'], bilan['restantes']) == (1, 4) and 'Il en reste 4' in bilan['message'], bilan)
+check('chaque relance est enregistrée aussitôt', b.one("SELECT COUNT(*) n FROM envois WHERE genre='relance' AND ok")['n'] == 1)
+bilan = contexte(vues_courriel.executer_relances)
+check('la passe suivante termine sans doublon', (bilan['envoyees'], bilan['ignorees']) == (4, 1), bilan)
+smtp.stop()
+
+b.fin()

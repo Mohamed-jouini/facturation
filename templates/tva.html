@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}TVA{% endblock %}
+{% block extra_style %}
+<style>
+  .mois { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+  .periode { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; padding:14px 18px; }
+  .periode label { display:block; font-size:11px; margin-bottom:4px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .solde { display:flex; justify-content:space-between; align-items:center; padding:18px 22px; flex-wrap:wrap; gap:8px; }
+  .solde .montant { font-size:26px; font-weight:800; }
+  .solde.payer .montant { color:#C25B4A; }
+  .solde.credit .montant { color:#34B457; }
+  .calc { font-size:13px; color:var(--text-2); }
+  .print-title { display:none; }
+  @media(max-width:900px){ .cols { grid-template-columns:1fr; } }
+  @media print { .print-title { display:block; margin-bottom:12px; } .cols { grid-template-columns:1fr 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="print-title">
+  <h2>{{ cabinet.raison_sociale }} — État de TVA</h2>
+  <div>MF : {{ cabinet.matricule_fiscal }} · Période du {{ du|date_fr }} au {{ au|date_fr }}</div>
+</div>
+
+<div class="no-print">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <h2 style="font-size:18px;color:var(--blue-3)">{{ ico('tva') }} TVA — du {{ du|date_fr }} au {{ au|date_fr }}</h2>
+    <div style="display:flex;gap:8px">
+      <a href="{{ BASE }}/exports/tva.xlsx?du={{ du }}&au={{ au }}" class="btn btn-secondary">{{ ico('telecharger') }} Excel</a>
+      <button onclick="window.print()" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</button>
+    </div>
+  </div>
+  <div class="mois">
+    {% set noms = ['Janv.','Févr.','Mars','Avr.','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'] %}
+    {% for d1, d2 in mois %}
+    <a href="{{ BASE }}/tva?du={{ d1 }}&au={{ d2 }}"
+       class="btn btn-sm {{ 'btn-primary' if d1 == du and d2 == au else 'btn-secondary' }}">{{ noms[loop.index0] }} {{ d1.year }}</a>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <form method="GET" class="periode">
+      <div><label>Du</label><input type="date" name="du" value="{{ du }}" required></div>
+      <div><label>Au</label><input type="date" name="au" value="{{ au }}" required></div>
+      <button type="submit" class="btn btn-primary">Afficher la période</button>
+    </form>
+  </div>
+</div>
+
+<div class="card solde {{ 'payer' if syn.solde >= 0 else 'credit' }}">
+  <div>
+    <div style="font-size:15px;font-weight:700">{{ 'TVA à payer' if syn.solde >= 0 else 'Crédit de TVA à reporter' }}</div>
+    <div class="calc">TVA collectée {{ syn.vente.tva|tnd }} − TVA déductible {{ syn.achat.tva|tnd }}</div>
+  </div>
+  <div class="montant">{{ (syn.solde|abs)|tnd }} TND</div>
+</div>
+
+<div class="cols">
+  {% for sens, icone, titre, vide in [('vente', 'facture', 'TVA collectée (ventes)', 'Aucune vente sur la période'),
+                               ('achat', 'achat', 'TVA déductible (achats)', 'Aucun achat sur la période')] %}
+  <div class="card">
+    <div class="card-header"><h2>{{ ico(icone) }} {{ titre }}</h2></div>
+    <table>
+      <thead><tr><th>Taux</th><th class="num">Base HT</th><th class="num">TVA</th></tr></thead>
+      <tbody>
+        {% for t in syn[sens].par_taux %}
+        <tr><td>{{ t.taux|nb }}%</td><td class="num">{{ t.base|tnd }}</td><td class="num">{{ t.tva|tnd }}</td></tr>
+        {% else %}
+        <tr><td colspan="3" class="empty">{{ vide }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td>Total</td><td class="num">{{ syn[sens].ht|tnd }}</td><td class="num">{{ syn[sens].tva|tnd }}</td></tr></tfoot>
+    </table>
+  </div>
+  {% endfor %}
+</div>
+
+{% if timbres.nb %}
+<div class="card" style="padding:14px 22px;font-size:13px">
+  {{ ico('articles') }} Droit de timbre facturé sur la période : <strong>{{ timbres.nb }}</strong> facture(s) × timbre =
+  <strong>{{ timbres.total|tnd }} TND</strong> (à reverser en plus de la TVA).
+</div>
+{% endif %}
+
+{% if retenues_tva.vente or retenues_tva.achat %}
+<div class="card" style="padding:14px 22px;font-size:13px;line-height:1.9">
+  {% if retenues_tva.vente %}{{ ico('retenues') }} TVA retenue à la source par vos clients sur la période : <strong>{{ retenues_tva.vente|tnd }} TND</strong> (déjà versée au Trésor pour votre compte, à déduire de la TVA à payer).<br>{% endif %}
+  {% if retenues_tva.achat %}{{ ico('retenues') }} TVA que vous avez retenue sur vos fournisseurs : <strong>{{ retenues_tva.achat|tnd }} TND</strong> (à reverser).<br>{% endif %}
+  <a href="{{ BASE }}/retenues?du={{ du }}&au={{ au }}">Voir l'état des retenues à la source</a>
+</div>
+{% endif %}
+
+{% for sens, titre, tiers in [('vente', 'Journal des ventes', 'Client'), ('achat', 'Journal des achats', 'Fournisseur')] %}
+<div class="card">
+  <div class="card-header"><h2>{{ ico('releve') }} {{ titre }}</h2></div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Date</th><th>N°</th><th>Type</th><th>{{ tiers }}</th><th>Matricule fiscal</th>
+        <th class="num">HT</th><th class="num">TVA</th><th class="num">TTC</th></tr></thead>
+      <tbody>
+        {% for d in journal[sens] %}
+        <tr>
+          <td>{{ d.date_doc|date_fr }}</td>
+          <td><a href="{{ BASE }}/documents/{{ d.id }}">{{ d.numero }}</a></td>
+          <td>{{ DOC_TYPES[d.type].label }}</td>
+          <td>{{ d.client_nom or '—' }}</td>
+          <td>{{ d.client_mf or '—' }}</td>
+          <td class="num">{{ d.total_ht|tnd }}</td>
+          <td class="num">{{ d.total_tva|tnd }}</td>
+          <td class="num">{{ d.total_ttc|tnd }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty">Aucun document sur la période</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+<p class="calc" style="margin-top:8px">
+  Calcul d'après la date des documents ; les documents annulés et les devis sont exclus, les avoirs viennent en déduction.
+  Cet état est une aide à la déclaration mensuelle : la déductibilité de certains achats et le report d'un crédit antérieur restent à vérifier avec votre comptable.
+</p>
+{% endblock %}

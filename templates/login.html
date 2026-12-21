@@ -1,0 +1,202 @@
+{# Page de connexion commune : onglet « Sociétés » (/login) et onglet « Administrateur » (/plateforme/login).
+   Page autonome (elle n'hérite pas de base.html) : une carte en deux parties, volet illustré à gauche. #}
+{% set admin = (acces == 'admin') %}
+<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ 'Administrateur général' if admin else 'Connexion' }} — {{ APP_NAME }}</title>
+  <link rel="icon" type="image/png" href="{{ BASE }}/static/favicon.png">
+  <link rel="apple-touch-icon" href="{{ BASE }}/static/icone-192.png">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* Mêmes couleurs que le reste du logiciel (templates/base.html) : olive profond, or doux, crème */
+      --olive: #3A4030; --or: #B8935A; --or-fonce: #9C7A45;
+      --fond: #F2EDE3; --carte: #FBF8F2; --trait: #E4DCCC; --gris: #6F6A5E; --encre: #2B2A24;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    }
+    html { height: 100%; }
+    body { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; background: var(--fond); color: var(--encre);
+           font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-size: 14px; }
+
+    .carte { width: 100%; max-width: 920px; min-height: 500px; display: grid; grid-template-columns: minmax(250px, 32%) minmax(0, 1fr);
+             background: var(--carte); border-radius: 24px; overflow: hidden;
+             box-shadow: 0 34px 60px -28px rgba(58,64,48,.5), 0 6px 18px rgba(58,64,48,.08); }
+
+    /* ── Volet illustré et onglets ── */
+    .volet { position: relative; background: linear-gradient(205deg, #B8935A 0%, #6E6A45 44%, #3A4030 100%); }
+    .volet .decor { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .onglets { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
+    .onglet { position: relative; display: flex; align-items: center; gap: 9px; min-width: 150px; padding: 12px 20px 12px 18px;
+              color: #fff; text-decoration: none; font-size: 13.5px; border-radius: 13px 0 0 13px; transition: background .15s; }
+    .onglet .ic { width: 16px; height: 16px; }
+    .onglet:hover { background: rgba(255,255,255,.16); }
+    .onglet.actif { background: var(--carte); color: var(--olive); font-weight: 600; }
+    /* Raccords arrondis entre l'onglet actif et la partie claire */
+    .onglet.actif::before, .onglet.actif::after { content: ""; position: absolute; right: 0; width: 14px; height: 14px; pointer-events: none; }
+    .onglet.actif::before { top: -14px; border-bottom-right-radius: 14px; box-shadow: 7px 7px 0 0 var(--carte); }
+    .onglet.actif::after { bottom: -14px; border-top-right-radius: 14px; box-shadow: 7px -7px 0 0 var(--carte); }
+
+    /* ── Formulaire ── */
+    .acces { display: flex; align-items: center; justify-content: center; padding: 40px 28px; }
+    .interieur { width: 100%; max-width: 300px; }
+    .marque { text-align: center; margin-bottom: 24px; }
+    .marque .logo { display: block; height: 78px; width: auto; margin: 0 auto 10px; }      /* static/logo-fonce.png */
+    .marque b { display: inline-block; font-family: var(--serif); font-weight: 500; font-size: 40px; line-height: 1.15; letter-spacing: .01em;
+                background: linear-gradient(90deg, var(--olive) 0%, #6E6A45 50%, var(--or) 100%);
+                -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .marque small { display: block; margin-top: 4px; font-size: 11.5px; color: var(--olive); letter-spacing: .03em; }
+    .titre { text-align: center; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--gris); margin-bottom: 16px; }
+    .message { border: 1px solid; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; margin-bottom: 14px; }
+    .message.error { background: #F5E1DA; color: #7E3323; border-color: #E6C3B8; }
+    .message.warning { background: #F6EBD3; color: #7A5A1E; border-color: #E8D5AB; }
+    .message.success { background: #EAF0E2; color: #3F5731; border-color: #CFDCC1; }
+    .champ { display: flex; align-items: center; gap: 10px; padding: 3px 2px; margin-bottom: 14px;
+             border-bottom: 1px solid var(--trait); transition: border-color .15s; }
+    .champ:focus-within { border-bottom-color: var(--or); }
+    .champ .ic { width: 16px; height: 16px; flex: none; color: #A9A18F; transition: color .15s; }
+    .champ:focus-within .ic { color: var(--or-fonce); }
+    .champ input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: var(--encre); padding: 9px 0; }
+    .champ input::placeholder { color: #A39C8C; }
+    .bouton { width: 100%; height: 46px; margin-top: 14px; border: 0; border-radius: 10px; cursor: pointer; color: #fff;
+              font: inherit; font-weight: 600; letter-spacing: .02em;
+              background: linear-gradient(90deg, var(--olive) 0%, #6E6A45 55%, var(--or) 100%);
+              box-shadow: 0 16px 22px -14px rgba(110,106,69,.95); transition: transform .12s, box-shadow .12s, filter .12s; }
+    .bouton:hover { filter: brightness(1.06); box-shadow: 0 18px 26px -14px rgba(110,106,69,1); }
+    .bouton:active { transform: translateY(1px); }
+    .bouton:focus-visible, .onglet:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+    .aide { margin-top: 22px; text-align: center; font-size: 12px; line-height: 1.55; color: var(--gris); }
+    .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+    /* ── Petit écran : le volet passe en haut, les onglets côte à côte ── */
+    @media (max-width: 720px) {
+      .carte { grid-template-columns: 1fr; min-height: 0; border-radius: 20px; }
+      .volet { height: 176px; overflow: hidden; }
+      /* Le dessin est réduit et centré : seul son haut (engrenage, ampoule, calculatrice) reste au-dessus des onglets */
+      .volet .decor { inset: auto; left: 50%; top: -18px; width: 250px; height: 417px; transform: translateX(-50%); }
+      .volet .decor .liens { display: none; }
+      .onglets { right: auto; left: 18px; top: auto; bottom: 0; transform: none; flex-direction: row; gap: 6px; }
+      .onglet { min-width: 0; padding: 11px 16px; border-radius: 13px 13px 0 0; }
+      .onglet.actif::before, .onglet.actif::after { top: auto; bottom: 0; }
+      .onglet.actif::before { right: auto; left: -14px; border-radius: 0 0 14px 0; box-shadow: 7px 7px 0 0 var(--carte); }
+      .onglet.actif::after { right: -14px; border-radius: 0 0 0 14px; box-shadow: -7px 7px 0 0 var(--carte); }
+      .acces { padding: 30px 24px 34px; }
+    }
+  </style>
+</head>
+<body>
+<main class="carte">
+  <div class="volet">
+    {# Illustration au trait : idée, réglages, calcul, progression des ventes, encaissement #}
+    <svg class="decor" viewBox="0 0 300 500" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"
+         fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <g opacity=".82">
+        <!-- engrenage -->
+        <circle cx="62" cy="70" r="19" stroke-width="7" stroke-dasharray="6.4 8.52" stroke-linecap="butt"/>
+        <circle cx="62" cy="70" r="14.5"/>
+        <!-- ampoule et rayons -->
+        <path d="M128 136.5a36 36 0 1 1 44 0c-3.5 2.8-5.5 6.3-5.5 10.5h-33c0-4.2-2-7.7-5.5-10.5z"/>
+        <path d="M135 153h30M136.5 159h27M139 165h22M145 171h10"/>
+        <path d="M150 62V50M112 74l-8.5-8.5M188 74l8.5-8.5M100 108H88M200 108h12"/>
+        <path d="M118 36v12M112 42h12" stroke-width="1.4"/>
+        <!-- calculatrice -->
+        <rect x="226" y="40" width="46" height="64" rx="7"/>
+        <rect x="233" y="47" width="32" height="13" rx="3"/>
+        <g stroke-width="1.5">
+          <circle cx="238" cy="71" r="3"/><circle cx="249" cy="71" r="3"/><circle cx="260" cy="71" r="3"/>
+          <circle cx="238" cy="82" r="3"/><circle cx="249" cy="82" r="3"/><circle cx="260" cy="82" r="3"/>
+          <circle cx="238" cy="93" r="3"/><circle cx="249" cy="93" r="3"/><circle cx="260" cy="93" r="3"/>
+        </g>
+        <!-- pièces -->
+        <circle cx="249" cy="142" r="14"/>
+        <circle cx="64" cy="236" r="15"/>
+        <path d="M70 229.5 58 242.5" stroke-width="1.5"/>
+        <circle cx="59" cy="231" r="2.2" stroke-width="1.4"/><circle cx="69" cy="241" r="2.2" stroke-width="1.4"/>
+        <!-- liaisons en pointillé -->
+        <g class="liens" stroke-width="1.4" stroke-dasharray="1.5 6">
+          <path d="M150 178v16"/><path d="M62 97v123"/><path d="M64 252v72"/><path d="M249 105v22"/><path d="M180 434h14"/>
+        </g>
+        <!-- graphique des ventes -->
+        <path d="M44 462V330M40 337l4-7 4 7M44 462h132"/>
+        <g stroke-width="1.5">
+          <rect x="54" y="448" width="10" height="14"/><rect x="70" y="440" width="10" height="22"/>
+          <rect x="86" y="430" width="10" height="32"/><rect x="102" y="418" width="10" height="44"/>
+          <rect x="118" y="406" width="10" height="56"/><rect x="134" y="390" width="10" height="72"/>
+          <rect x="150" y="372" width="10" height="90"/>
+        </g>
+        <path d="M48 410 72 422 100 402 126 386 158 356"/>
+        <g fill="#fff" stroke="none">
+          <circle cx="72" cy="422" r="4.5"/><circle cx="100" cy="402" r="4.5"/><circle cx="126" cy="386" r="4.5"/>
+          <circle cx="158" cy="356" r="4.5"/><circle cx="176" cy="462" r="2.5"/>
+        </g>
+        <!-- billet et répartition -->
+        <rect x="196" y="408" width="84" height="50" rx="5"/>
+        <circle cx="238" cy="433" r="15"/>
+        <path d="M238 418v15l12.5 8"/>
+        <circle cx="209" cy="433" r="3" stroke-width="1.5"/><circle cx="267" cy="433" r="3" stroke-width="1.5"/>
+        <!-- monnaie : dinar tunisien -->
+        <g fill="#fff" stroke="none" font-family="Segoe UI, Arial, sans-serif" font-weight="700" text-anchor="middle">
+          <text x="150" y="117" font-size="23">DT</text>
+          <text x="62" y="74" font-size="10.5">DT</text>
+          <text x="249" y="146" font-size="11">DT</text>
+        </g>
+      </g>
+    </svg>
+    <nav class="onglets" aria-label="Espace de connexion">
+      <a class="onglet{% if not admin %} actif{% endif %}" href="{{ BASE }}/login"{% if not admin %} aria-current="page"{% endif %}>{{ ico('societes') }}<span>Sociétés</span></a>
+      <a class="onglet{% if admin %} actif{% endif %}" href="{{ BASE }}/plateforme/login"{% if admin %} aria-current="page"{% endif %}>{{ ico('cle') }}<span>Administrateur</span></a>
+    </nav>
+  </div>
+
+  <div class="acces">
+    <div class="interieur">
+      <div class="marque">
+        <img class="logo" src="{{ BASE }}/static/logo-fonce.png" alt="" width="57" height="78">
+        <b>{{ APP_NAME }}</b>
+        <small>Achats • Ventes • Factures • TVA</small>
+      </div>
+      <h1 class="titre">{{ 'Administrateur général' if admin else 'Espace des sociétés' }}</h1>
+      {% for cat, msg in get_flashed_messages(with_categories=true) %}
+      <div class="message {{ cat }}" role="alert">{{ msg }}</div>
+      {% endfor %}
+
+      {% if admin %}
+      <form method="POST" action="{{ BASE }}/plateforme/login">
+        <label class="champ">
+          {{ ico('compte') }}<span class="cache">Identifiant</span>
+          <input type="text" name="username" placeholder="Identifiant" autocomplete="username" required autofocus>
+        </label>
+        <label class="champ">
+          {{ ico('cadenas') }}<span class="cache">Mot de passe</span>
+          <input type="password" name="password" placeholder="Mot de passe" autocomplete="current-password" required>
+        </label>
+        <button type="submit" class="bouton">Se connecter</button>
+      </form>
+      <p class="aide">Réservé à l'administrateur général du logiciel : création et suivi des sociétés.</p>
+      {% else %}
+      <form method="POST" action="{{ BASE }}/login">
+        <input type="hidden" name="next" value="{{ next }}">
+        <label class="champ">
+          {{ ico('societes') }}<span class="cache">Code société</span>
+          <input type="text" name="societe" value="{{ code }}" placeholder="Code société" autocomplete="organization"
+                 autocapitalize="none" spellcheck="false" maxlength="20" required {% if not code %}autofocus{% endif %}>
+        </label>
+        <label class="champ">
+          {{ ico('compte') }}<span class="cache">Identifiant</span>
+          <input type="text" name="username" placeholder="Identifiant" autocomplete="username" required {% if code %}autofocus{% endif %}>
+        </label>
+        <label class="champ">
+          {{ ico('cadenas') }}<span class="cache">Mot de passe</span>
+          <input type="password" name="password" placeholder="Mot de passe" autocomplete="current-password" required>
+        </label>
+        <button type="submit" class="bouton">Se connecter</button>
+      </form>
+      <p class="aide">Le code société vous a été communiqué avec vos identifiants.<br>Chaque société dispose de son propre espace.</p>
+      {% endif %}
+    </div>
+  </div>
+</main>
+</body>
+</html>

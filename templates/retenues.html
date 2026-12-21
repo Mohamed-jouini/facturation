@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Retenues à la source{% endblock %}
+{% block extra_style %}
+<style>
+  .deux { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .chiffre { padding:18px 22px; }
+  .chiffre .lbl { font-size:10.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-2); }
+  .chiffre .val { font-family:var(--serif); font-size:26px; margin:8px 0 4px; font-variant-numeric:tabular-nums; }
+  @media(max-width:900px){ .deux { grid-template-columns:1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="print-seul" style="margin-bottom:12px">
+  <h2>{{ cabinet.raison_sociale }} — État des retenues à la source</h2>
+  <div>MF : {{ cabinet.matricule_fiscal }} · Période du {{ du|date_fr }} au {{ au|date_fr }}</div>
+</div>
+<div class="no-print">
+  <div class="entete-page">
+    <h2>Retenues à la source — du {{ du|date_fr }} au {{ au|date_fr }}</h2>
+    <div class="actions">
+      <a href="{{ BASE }}/exports/retenues.xlsx?du={{ du }}&au={{ au }}" class="btn btn-secondary">{{ ico('telecharger') }} Excel</a>
+      <button onclick="window.print()" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</button>
+    </div>
+  </div>
+  <div class="mois-liens">
+    {% set noms = ['Janv.','Févr.','Mars','Avr.','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'] %}
+    {% for d1, d2 in mois %}
+    <a href="{{ BASE }}/retenues?du={{ d1 }}&au={{ d2 }}" class="btn btn-sm {{ 'btn-primary' if d1 == du and d2 == au else 'btn-secondary' }}">{{ noms[loop.index0] }} {{ d1.year }}</a>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <form method="GET" class="periode">
+      <div><label>Du</label><input type="date" name="du" value="{{ du }}" required></div>
+      <div><label>Au</label><input type="date" name="au" value="{{ au }}" required></div>
+      <button type="submit" class="btn btn-primary">Afficher la période</button>
+    </form>
+  </div>
+</div>
+
+<div class="deux">
+  <div class="card chiffre">
+    <div class="lbl">Retenues opérées sur vos fournisseurs</div>
+    <div class="val">{{ (totaux.operees.retenue + totaux.operees.retenue_tva)|tnd }} <small style="font-size:12px;font-family:var(--sans)" class="muted">TND</small></div>
+    <div class="muted" style="font-size:12.5px">À reverser au Trésor avec la déclaration du mois : retenue à la source {{ totaux.operees.retenue|tnd }} · retenue de TVA {{ totaux.operees.retenue_tva|tnd }}</div>
+  </div>
+  <div class="card chiffre">
+    <div class="lbl">Retenues subies (faites par vos clients)</div>
+    <div class="val">{{ (totaux.subies.retenue + totaux.subies.retenue_tva)|tnd }} <small style="font-size:12px;font-family:var(--sans)" class="muted">TND</small></div>
+    <div class="muted" style="font-size:12.5px">À déduire de votre impôt, sur présentation des certificats : retenue à la source {{ totaux.subies.retenue|tnd }} · retenue de TVA {{ totaux.subies.retenue_tva|tnd }}</div>
+  </div>
+</div>
+
+{% for cle, titre, tiers, vide in [
+    ('operees', 'Retenues opérées — certificats à remettre aux fournisseurs', 'Fournisseur', 'Aucune retenue opérée sur la période'),
+    ('subies', 'Retenues subies — certificats à réclamer aux clients', 'Client', 'Aucune retenue subie sur la période')] %}
+<div class="card">
+  <div class="card-header"><h2>{{ titre }}</h2></div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Date</th><th>{{ tiers }}</th><th>Matricule fiscal</th><th>Document</th><th>Nature</th>
+        <th>N° certificat</th><th class="num">Montant brut</th><th class="num">Taux</th><th class="num">Retenue</th><th class="no-print"></th></tr></thead>
+      <tbody>
+        {% for r in res[cle] %}
+        <tr>
+          <td>{{ r.date_reglement|date_fr }}</td>
+          <td>{{ r.tiers_nom or '—' }}</td>
+          <td>{{ r.tiers_mf or '—' }}</td>
+          <td><a href="{{ BASE }}/documents/{{ r.doc_id }}#reglements">{{ r.numero }}</a></td>
+          <td>{{ 'TVA' if r.mode == 'retenue_tva' else 'Impôt (IR / IS)' }}</td>
+          <td>{{ r.reference or '—' }}</td>
+          <td class="num">{{ r.brut|tnd if r.brut is not none else '—' }}</td>
+          <td class="num">{{ (r.taux|nb ~ ' %') if r.taux else '—' }}</td>
+          <td class="num" style="font-weight:700">{{ r.montant|tnd }}</td>
+          <td class="actions no-print">{% if cle == 'operees' %}<a href="{{ BASE }}/reglements/{{ r.id }}/certificat" target="_blank" class="btn btn-secondary btn-sm">{{ ico('document') }} Certificat</a>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="empty">{{ vide }}</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if res[cle] %}
+      <tfoot><tr><td colspan="8">Total</td><td class="num">{{ (totaux[cle].retenue + totaux[cle].retenue_tva)|tnd }}</td><td class="no-print"></td></tr></tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+<p class="muted" style="font-size:12px">
+  Une retenue est comptée à la date de son règlement (c'est au paiement qu'elle est opérée), pas à la date de la facture.
+  Cet état est une aide à la déclaration : taux, seuils et cas d'exonération restent à valider avec votre comptable.
+</p>
+{% endblock %}

@@ -1,0 +1,432 @@
+# Facturna — Achats, ventes, factures et TVA
+
+Application web de facturation (Tunisie), entièrement en français : Flask + PostgreSQL,
+déployée avec Docker et servie en HTTPS par Caddy.
+
+Une seule installation sert **plusieurs sociétés** : chacune a son espace séparé (ses données, sa
+numérotation, ses utilisateurs) ; l'hébergeur les crée et les suit depuis une console à part.
+
+## Fonctions
+
+| Module | Contenu |
+|---|---|
+| **Plusieurs sociétés** | Un espace par société cliente, entièrement séparé des autres ; connexion avec un **code société** ; console de la plateforme pour créer, suspendre ou supprimer une société (voir « Plusieurs sociétés » plus bas) |
+| **Ventes** | Chaîne devis → bon de commande → bon de livraison → facture → avoir, numérotation automatique par exercice, impression et PDF, montant en lettres, timbre fiscal, verrouillage |
+| **Achats** | Fournisseurs, bons de commande fournisseurs, factures d'achat (numéro du fournisseur), avoirs, **pièces jointes** (facture numérisée en PDF ou photo) |
+| **Catalogue** | Articles et services avec prix de vente, prix d'achat et TVA : la désignation tapée sur une ligne remplit le prix et le taux |
+| **Règlements** | Paiements partiels (espèces, chèque, virement, traite, carte), reste dû par facture, **échéancier** par ancienneté, **relevé de compte** par client ou fournisseur |
+| **Retenue à la source** | Taux par facture (et retenue de TVA), calcul sur la facture, constatée au règlement, **certificat** imprimable pour le fournisseur, **état mensuel** des retenues opérées et subies |
+| **TVA** | État par période : TVA collectée et déductible par taux (0, 7, 13, 19 %), TVA à payer ou crédit, droit de timbre, journaux des ventes et des achats imprimables |
+| **Exports** | Journaux des ventes et des achats, état de TVA, règlements, retenues, échéancier : en Excel (.xlsx) ou CSV |
+| **E-mail** | Envoi d'un document en PDF depuis sa fiche, **relances automatiques** des factures en retard |
+| **Utilisateurs** | Dans chaque société : plusieurs comptes avec 3 rôles : administrateur (tout), utilisateur (ventes, achats, tiers, TVA), lecture seule (consultation et impression). Gestion dans le menu **Utilisateurs** (administrateurs de la société) ; chacun change son mot de passe dans **Mon compte** |
+| **Divers** | Tableau de bord, exercices comptables, paramètres société (logo, RIB, préfixes) |
+
+Règles de calcul : HT et TVA sont arrondis au millime ligne par ligne (dans PostgreSQL).
+La TVA d'une période se base sur la date des documents ; les documents annulés, les devis et
+les bons sont exclus, les avoirs viennent en déduction.
+
+### Règlements et reste dû
+
+Une facture n'a plus un simple statut « payé » : on enregistre ses règlements, depuis sa fiche.
+
+- **Reste dû** = montant de la facture − avoirs créés à partir d'elle − règlements.
+  La facture passe à « Payé » quand le reste dû est nul, « Partiel » ou « En retard » sinon.
+- L'**échéance** est celle saisie, sinon la date de la facture + le délai de paiement par défaut
+  (Paramètres, 30 jours au départ).
+- « Payé comptant » à la saisie enregistre le règlement complet dans la foulée.
+- Une facture qui porte des règlements ne peut être ni supprimée ni annulée : supprimez d'abord
+  les règlements, ou créez un avoir.
+
+### Retenue à la source
+
+- Sur une facture, choisir le **taux de retenue** (proposé d'après la fiche du client ou du
+  fournisseur). La facture affiche la retenue et le montant à régler après retenue ; le montant
+  en lettres reste celui de la facture.
+- La retenue est **constatée au règlement** : en enregistrant un paiement, la case « Constater
+  aussi la retenue à la source » ajoute la ligne de retenue (entière si le paiement solde la
+  facture, proportionnelle sinon). Elle peut aussi être saisie seule, quand le certificat arrive
+  plus tard.
+- **Achats** : la retenue reçoit un numéro de certificat (`RS-2026-00012`) et le bouton
+  « Certificat » imprime le document à remettre au fournisseur.
+- **Déclarations → Retenues à la source** : par période, les retenues opérées (à reverser) et
+  subies (à déduire), à la date du règlement.
+
+Les taux proposés et l'inclusion du timbre dans la base se règlent dans Paramètres. Ils dépendent
+des lois de finances : **faites-les valider par votre comptable**, de même que le certificat par
+rapport au modèle officiel en vigueur.
+
+### E-mail et relances
+
+1. **Paramètres → E-mail** : serveur d'envoi (SMTP) fourni par votre hébergeur de messagerie,
+   adresse d'expédition, puis « Envoyer l'essai ». Le mot de passe n'est jamais réaffiché.
+2. Sur la fiche d'un document : **Envoyer** (le PDF est joint) ; l'historique des envois y figure.
+3. **Relances automatiques** : à activer dans les mêmes paramètres (délai après l'échéance,
+   intervalle, nombre maximal). Le conteneur `relances` fait une passe par jour à partir de 8 h ;
+   le bouton « Lancer les relances » de l'échéancier en fait une à la demande. Un client peut
+   être exclu des relances depuis sa fiche.
+
+Les PDF sont fabriqués par Chromium, installé dans l'image Docker : elle est donc nettement plus
+lourde (plusieurs centaines de Mo) et sa première construction plus longue.
+
+### Exports pour le comptable
+
+**Déclarations → Exports** : choisir la période, puis télécharger chaque état en Excel ou en CSV,
+ou « Tout dans un seul classeur Excel ». Le CSV utilise « ; » et la virgule décimale (Excel en
+français). Chaque export est noté dans le journal de sécurité.
+
+## Plusieurs sociétés
+
+L'installation distingue deux sortes de comptes, sur deux pages de connexion différentes.
+
+| | Qui | Adresse | Ce qu'il fait |
+|---|---|---|---|
+| **Plateforme** | Vous, l'administrateur général (« opérateurs ») | `https://DOMAINE/plateforme` | Crée, suspend, supprime les sociétés ; dépanne leurs comptes. Ne voit **aucune** facture |
+| **Société** | Les utilisateurs de chaque client | `https://DOMAINE` | Facturation de **sa** société uniquement |
+
+La page de connexion réunit les deux dans une même carte, avec deux onglets : **Sociétés** (code
+société, identifiant, mot de passe) et **Administrateur** (identifiant, mot de passe). Ce sont
+deux formulaires et deux jeux de comptes distincts : un compte de société n'ouvre jamais la
+console, et inversement.
+
+### Créer une société
+
+Console → **Nouvelle société** : son nom, son **code société** (2 à 20 lettres minuscules ou
+chiffres, par exemple `benali` ; il ne se modifie plus ensuite), l'identifiant de son
+administrateur et un mot de passe provisoire.
+
+Transmettez ces trois éléments à l'administrateur de la société. À sa première connexion, il
+choisit son propre mot de passe, puis crée lui-même ses utilisateurs (menu **Utilisateurs**),
+règle ses paramètres (raison sociale, logo, préfixes, e-mail) et commence à facturer.
+
+Pour se connecter, chaque utilisateur saisit le **code société**, son identifiant et son mot de
+passe. Le code est retenu sur son poste ; le lien `https://DOMAINE/login?societe=benali` le
+préremplit. Le même identifiant (`admin`, par exemple) peut exister dans plusieurs sociétés :
+ce sont des comptes distincts.
+
+### Ce qui est séparé
+
+Tout : clients et fournisseurs, documents et leur numérotation (chaque société a sa facture
+n° 1), règlements, pièces jointes, catalogue, exercices, paramètres, logo, serveur d'envoi des
+e-mails, relances, utilisateurs et journal de sécurité. Techniquement, chaque société a son
+propre schéma PostgreSQL (`soc_<code>`), et une connexion ouverte pour une société ne voit que
+les tables de celle-ci.
+
+### Suivre et dépanner
+
+- La console affiche, par société : nombre d'utilisateurs et de documents, dernière connexion,
+  volume en base. Jamais le contenu des documents.
+- **Suspendre** une société déconnecte aussitôt ses utilisateurs et arrête ses relances ; ses
+  données restent intactes et **Réactiver** rétablit tout.
+- **Mot de passe perdu** par l'administrateur d'une société : fiche de la société → « Mot de
+  passe provisoire » sur son compte, ou « Ajouter un administrateur ». Chaque intervention est
+  inscrite dans le journal de la société (action « Plateforme ») : elle en garde la trace.
+- **Supprimer** une société efface définitivement toutes ses données. Il faut l'avoir suspendue,
+  puis retaper son code. Faites une sauvegarde avant (`sudo bash backup.sh`).
+- **Opérateurs** : un compte de console par personne de votre équipe.
+
+Vous hébergez la comptabilité d'autres entreprises : la confidentialité, les sauvegardes et la
+disponibilité de leurs données sont de votre responsabilité. Prévoyez-le dans vos contrats.
+
+### Mise à niveau d'une installation à une seule société
+
+Si la base date d'avant cette gestion des sociétés, rien n'est à faire : au premier démarrage,
+ses données sont déplacées telles quelles dans l'espace de la société de code `principal` (ou
+celui de la ligne `SOCIETE_CODE` de `.env`), logo compris. Ses utilisateurs gardent leurs
+identifiants et mots de passe ; ils saisissent désormais ce code à la connexion. Un compte de
+console est créé à partir de `ADMIN_USER` / `ADMIN_PASSWORD` de `.env`.
+
+## Installation sur Ubuntu 24.04
+
+Prérequis :
+
+1. Un serveur Ubuntu 24.04 avec une IP publique, ports **80** et **443** ouverts.
+2. Un enregistrement DNS **A** `facturna.d-technology.tn` → IP du serveur
+   (zone `d-technology.tn`, nom `facturna`). Sans lui, le certificat HTTPS ne peut pas être émis.
+
+Copier le dossier sur le serveur (depuis Windows, dans PowerShell) :
+
+```bash
+scp -r C:\Users\pc\Desktop\facturation-app utilisateur@IP_DU_SERVEUR:/tmp/facturna
+```
+
+Puis sur le serveur :
+
+```bash
+sudo mv /tmp/facturna /opt/facturna
+```
+
+```bash
+cd /opt/facturna && sudo bash install.sh
+```
+
+Le script installe Docker (dépôt officiel), génère `.env` avec des secrets aléatoires,
+ouvre le pare-feu (si `ufw` est actif), construit et démarre les 4 conteneurs
+(`db` PostgreSQL 16, `app`, `relances`, `caddy`), puis vérifie que la génération des PDF fonctionne.
+La première construction télécharge Chromium : comptez plusieurs minutes.
+
+Pour un autre domaine : `sudo bash install.sh autre.domaine.tn`.
+
+### Première connexion
+
+L'identifiant et le mot de passe initiaux de la **console de la plateforme** sont dans `.env` :
+
+```bash
+sudo grep ADMIN /opt/facturna/.env
+```
+
+1. Ouvrir `https://facturna.d-technology.tn`, onglet **Administrateur** (ou directement
+   `https://facturna.d-technology.tn/plateforme`), et se connecter : la console demande
+   aussitôt de choisir un nouveau mot de passe (celui de `.env` n'est plus valable ensuite).
+2. **Nouvelle société** : créer la vôtre (par exemple code `dtech`), puis celles de vos clients.
+
+Ensuite, dans chaque société, son administrateur ouvre `https://facturna.d-technology.tn`, saisit
+le code société, son identifiant et le mot de passe provisoire, puis :
+
+1. Choisit son mot de passe. **Paramètres** → raison sociale, matricule fiscal, RIB, logo. **Utilisateurs** → crée les autres comptes.
+2. **Exercices** → crée l'exercice courant (et le premier numéro de facture s'il reprend une numérotation).
+3. Crée clients et fournisseurs (avec leur e-mail et leur taux de retenue habituel), le catalogue d'articles, puis saisit factures de vente et d'achat.
+4. **Paramètres → E-mail** s'il veut envoyer les factures et les relances depuis l'application.
+
+## Reprise des données de l'ancienne version (SQLite)
+
+L'ancienne application stockait tout dans un fichier `facturation.db` (volume Docker
+`facturation-data`, chemin `/data/facturation.db`). Pour le récupérer **sur l'ancien serveur** :
+
+```bash
+sudo docker cp facturation-app:/data/facturation.db ./facturation.db
+```
+
+Créer d'abord, dans la console, la société qui recevra ces données (par exemple code `dtech`).
+Copier le fichier sur le nouveau serveur dans `/opt/facturna/`, puis, Facturna étant démarré :
+
+```bash
+cd /opt/facturna && sudo docker compose cp facturation.db app:/tmp/facturation.db
+```
+
+Simulation (n'écrit rien, affiche les volumes et les avertissements) :
+
+```bash
+sudo docker compose exec app python migrate_sqlite.py /tmp/facturation.db --societe dtech --essai
+```
+
+Migration réelle :
+
+```bash
+sudo docker compose exec app python migrate_sqlite.py /tmp/facturation.db --societe dtech
+```
+
+Ce qui est repris : société, clients, devis, factures, avoirs, lignes, exercices, avec leurs
+numéros et identifiants. Les anciens statuts « brouillon » et « validé » deviennent « en cours » ;
+les devis déjà convertis restent marqués « facturé ». Le script compare le nombre de lignes et le
+total HT entre les deux bases et annule tout en cas d'écart.
+
+- Le **logo** n'est pas dans le fichier : le réimporter dans Paramètres → Logo.
+- Si cette société contient déjà des données, le script refuse ; `--vider` les **remplace**
+  (lancer `sudo bash backup.sh` avant).
+- Seul l'espace de la société indiquée est touché : ni ses comptes de connexion, ni les autres
+  sociétés ne changent.
+
+## Sécurité
+
+Ce qui est en place dans l'application :
+
+| Domaine | Protection |
+|---|---|
+| Séparation des sociétés | Un schéma PostgreSQL par société ; la connexion ouverte pour une requête ne voit que les tables de la société connectée, et sans société aucune table de facturation n'est accessible. Logos dans un dossier par société. La société est inscrite dans le cookie de session signé : elle ne peut pas être changée par l'utilisateur. Console de la plateforme sur des comptes distincts, sans accès aux documents |
+| Connexion | Mots de passe hachés (scrypt). Blocage 15 minutes après 5 échecs sur un compte depuis une adresse, 20 échecs depuis une adresse ou 30 sur un compte ; le blocage est stocké en base, commun à tous les processus et à toutes les sociétés. Le message d'erreur ne dit pas si c'est le code société, l'identifiant ou le mot de passe qui est faux |
+| Mots de passe | 10 caractères minimum, avec lettre et chiffre, sans l'identifiant. Un mot de passe défini par un administrateur (ou à l'installation) est provisoire : il doit être changé à la première connexion |
+| Sessions | Cookie `HttpOnly`, `Secure`, `SameSite=Lax`. Déconnexion après 4 h d'inactivité et au plus tard après 12 h. Changer ou réinitialiser un mot de passe déconnecte les autres sessions du compte |
+| Droits | 3 rôles vérifiés côté serveur à chaque requête ; désactivation d'un compte immédiate |
+| Requêtes | Protection CSRF (origine vérifiée sur toute modification), requêtes SQL paramétrées, HTML échappé, seul le nom de domaine configuré est accepté |
+| Navigateur | En-têtes `Content-Security-Policy`, `X-Frame-Options`, `nosniff`, `no-store`, HSTS ; HTTP redirigé vers HTTPS |
+| Fichiers | Logo et pièces jointes : type vérifié sur le contenu réel du fichier (PDF et images seulement), 10 Mo par fichier ; noms nettoyés |
+| E-mail et exports | Adresses validées, en-têtes protégés contre l'injection, mot de passe d'envoi jamais réaffiché ; aucune formule ne peut passer dans un fichier Excel ou CSV ; exports tracés dans le journal |
+| Traçabilité | Menu **Journal** (administrateurs) : connexions, échecs, blocages, refus d'accès et toutes les modifications, avec utilisateur, adresse IP et heure ; conservé 400 jours, sans aucun mot de passe. Un journal par société, plus celui de la plateforme ; les interventions de la plateforme chez une société figurent dans le journal de celle-ci |
+| Conteneurs | Application en utilisateur non-root, sans capacités Linux ; PostgreSQL sur un réseau interne, jamais exposé à Internet ; journaux Docker limités en taille |
+
+Durcissement du serveur (pare-feu, fail2ban pour SSH, mises à jour de sécurité automatiques,
+sauvegarde quotidienne) — à lancer une fois après l'installation :
+
+```bash
+cd /opt/facturna && sudo bash securiser-serveur.sh
+```
+
+Le script détecte le port SSH utilisé et le laisse ouvert avant d'activer le pare-feu.
+
+À faire vous-même, car cela dépend de votre organisation :
+
+- Se connecter au serveur en SSH **par clé**, puis désactiver la connexion par mot de passe.
+- Copier régulièrement le dossier `backups/` **hors du serveur** (une sauvegarde restée sur la même machine ne protège ni d'une panne ni d'un piratage).
+- Un compte par personne, avec le rôle le plus limité possible ; désactiver les comptes des personnes parties.
+- Si vous avez une adresse IP fixe, réserver la console `/plateforme` à cette adresse : le bloc
+  à activer est prêt, en commentaire, dans `Caddyfile` (il n'a pas pu être essayé ici).
+- Consulter le **Journal** de temps en temps (connexions échouées répétées, adresses inconnues).
+
+## Exploitation
+
+Toutes les commandes se lancent depuis `/opt/facturna`.
+
+| Action | Commande |
+|---|---|
+| État | `sudo docker compose ps` |
+| Journaux | `sudo docker compose logs -f app` |
+| Redémarrer | `sudo docker compose restart` |
+| Mettre à jour après modification du code | `sudo docker compose up -d --build` |
+| Arrêter | `sudo docker compose down` (les données restent dans les volumes) |
+| Sauvegarder | `sudo bash backup.sh` (fichiers chiffrés dans `backups/`) |
+| Vérifier une sauvegarde | `sudo bash restore.sh --verifier backups/<fichier>.gpg` |
+| Restaurer | `sudo bash restore.sh backups/<fichier>.gpg` |
+
+### Sauvegardes chiffrées
+
+`backup.sh` enregistre la base (**toutes les sociétés** et le registre de la plateforme) et les
+logos dans `backups/`, chiffrés en **AES-256** (GnuPG).
+Les données ne sont jamais écrites en clair sur le disque, et chaque fichier est déchiffré pour
+contrôle avant d'être conservé. Les sauvegardes de plus de 14 jours sont supprimées.
+
+La clé est la ligne `BACKUP_KEY` du fichier `.env` (créée à l'installation, ou au premier
+lancement de `backup.sh`). **Notez-la hors du serveur** (gestionnaire de mots de passe, papier
+dans un coffre) :
+
+```bash
+sudo grep BACKUP_KEY /opt/facturna/.env
+```
+
+Sans cette clé, une sauvegarde est définitivement illisible — y compris pour vous. Ne la changez
+pas : les sauvegardes déjà faites ne s'ouvrent qu'avec la clé qui les a chiffrées.
+
+Sauvegarde quotidienne à 2 h : `securiser-serveur.sh` la planifie ; sinon, dans la crontab root :
+
+```
+0 2 * * * /opt/facturna/backup.sh >> /var/log/facturna-backup.log 2>&1
+```
+
+Restauration de la base (une sauvegarde de l'état actuel est faite avant, puis confirmation demandée) :
+
+```bash
+sudo bash restore.sh backups/facturna-AAAAMMJJ-HHMMSS.sql.gz.gpg
+```
+
+La restauration remplace **toute** la base, donc l'état de **toutes les sociétés** : une société
+créée après la sauvegarde disparaît, et chaque société revient à ce qu'elle était ce jour-là.
+Elle se fait en une seule transaction : si elle échoue, la base reste exactement comme avant.
+Il n'existe pas, pour l'instant, de restauration d'une seule société.
+Une sauvegarde d'avant la gestion des sociétés se restaure de la même façon ; au redémarrage,
+ses données deviennent l'espace de la société `principal` (voir « Mise à niveau »).
+
+Sur un serveur neuf, après `install.sh` : copier le fichier `.gpg` dans `backups/`, puis lancer la
+même commande ; si la clé de `.env` n'est pas la bonne, remplacez la ligne `BACKUP_KEY` par celle
+que vous aviez notée.
+
+Ouvrir une sauvegarde à la main, sur n'importe quelle machine disposant de `gpg` :
+
+```bash
+gpg --decrypt facturna-AAAAMMJJ-HHMMSS.sql.gz.gpg | gunzip > facturna.sql
+```
+
+⚠️ `docker compose down -v` supprime les volumes, donc **toutes les données**.
+
+## Dépannage
+
+- **Certificat HTTPS non obtenu** : `sudo docker compose logs caddy`. Vérifier le DNS
+  (`getent hosts facturna.d-technology.tn`) et que les ports 80/443 sont joignables depuis Internet.
+- **Mot de passe oublié dans une société** : son administrateur le réinitialise (menu
+  **Utilisateurs**). S'il s'agit de l'administrateur lui-même : console → fiche de la société →
+  « Mot de passe provisoire ».
+- **Mot de passe de la console oublié** : un autre opérateur le réinitialise (console →
+  **Opérateurs**). S'il n'y en a pas d'autre :
+  ```bash
+  sudo docker compose exec app python -c "import app,sys; from werkzeug.security import generate_password_hash as h; c=app.connect(); c.execute('UPDATE public.plateforme_users SET password_hash=%s, doit_changer=TRUE, actif=TRUE, session_ver=session_ver+1 WHERE username=%s',(h(sys.argv[1]),'admin')); c.commit()" 'Provisoire-2026-xyz'
+  ```
+  Ce mot de passe est provisoire : la console en demandera un nouveau à la connexion.
+- **Code société oublié** : il figure dans la console (liste des sociétés) et, pour un
+  utilisateur connecté, dans **Mon compte**.
+- **Compte bloqué après trop d'essais** : attendre 15 minutes, le déblocage est automatique.
+- **Accès direct à la base** : `sudo docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`
+  puis `\dn` pour lister les espaces, et `SET search_path TO soc_dtech;` pour voir les tables de
+  la société `dtech`.
+- **Les e-mails ne partent pas** : Paramètres → E-mail → « Envoyer l'essai » affiche la raison
+  (identifiant refusé, port ou mode de sécurité, serveur injoignable). Les échecs figurent aussi
+  dans l'historique « E-mails » de chaque document.
+- **PDF indisponible** :
+  ```bash
+  sudo docker compose exec app python -c "import pdf; print(len(pdf.html_vers_pdf('<p>essai</p>')), 'octets')"
+  ```
+- **Relances automatiques** : `sudo docker compose logs relances` montre chaque passe quotidienne,
+  une ligne par société.
+- **Taille des sauvegardes** : les pièces jointes sont dans la base, donc dans chaque sauvegarde
+  quotidienne (14 conservées). Surveillez l'espace disque si vous joignez beaucoup de documents.
+
+## Modifier l'application
+
+Le code est découpé par domaine ; chaque écran a son fichier dans `templates/`.
+
+| Vous voulez changer | Fichier |
+|---|---|
+| Un calcul de facture, la saisie, l'impression, les pièces jointes | `vues_documents.py` |
+| Les règlements, l'échéancier, les relevés, les retenues | `vues_reglements.py` |
+| Le tableau de bord, les paramètres, les tiers, le catalogue | `vues_base.py` |
+| La TVA, les exports | `vues_etats.py` |
+| L'envoi d'e-mails, les relances | `vues_courriel.py` |
+| La console de la plateforme (sociétés, opérateurs) | `vues_plateforme.py` |
+| Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
+| Les couleurs, le menu latéral, l'allure générale | `templates/base.html` : les couleurs sont les variables en tête du bloc `<style>` (`--olive`, `--gold`, `--bg`, `--card`…) ; changer une valeur change tous les écrans |
+| L'habillage de la facture imprimée | `templates/document_pdf.html` (indépendant des couleurs des écrans) |
+| Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` et `icone-192.png` (onglet du navigateur). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom. À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
+| La page de connexion (carte à deux onglets, illustration, couleurs) | `templates/login.html` — mêmes couleurs que les écrans, reprises dans les variables `--olive`, `--or`, `--fond`, `--carte` en tête du fichier |
+| Le schéma de la base, la sécurité, les comptes, la séparation des sociétés | `app.py` |
+
+Une modification du schéma se fait dans `SCHEMA` (ajout) ou dans `MIGRATIONS` (transformation
+exécutée une seule fois, numérotée) de `app.py`. Au démarrage, elle est appliquée à l'espace de
+**chaque** société ; les tables de la plateforme sont dans `SCHEMA_PLATEFORME`.
+
+Règle à respecter dans le code : une page de facturation ne nomme jamais un schéma. Elle écrit
+`FROM documents`, et la connexion de la requête (ouverte par `ouvrir_espace`) la dirige vers la
+société connectée. Seule la console (`vues_plateforme.py`) vise une société par son nom.
+
+Après toute modification, lancez les tests sur votre poste avant de mettre en ligne :
+
+```bash
+pip install -r requirements.txt -r tests/requirements.txt
+```
+
+```bash
+python tests/lancer.py
+```
+
+Ils démarrent leur propre PostgreSQL jetable, envoient les e-mails à un faux serveur local et
+fabriquent de vrais PDF avec Chrome, Edge ou Chromium. La suite `test_espaces.py` crée deux
+sociétés et vérifie que rien ne passe de l'une à l'autre, puis sauvegarde et restaure la base
+avec `pg_dump` et `psql`. Puis, sur le serveur : `sudo docker compose up -d --build`.
+
+## Fichiers
+
+```
+app.py               socle : configuration, schéma PostgreSQL, sécurité, comptes, espaces des sociétés
+vues_plateforme.py   console de la plateforme : sociétés et opérateurs
+vues_documents.py    documents, bons, calculs, impression, PDF, pièces jointes
+vues_reglements.py   règlements, échéancier, relevés de compte, retenues à la source
+vues_base.py         tableau de bord, paramètres, tiers, catalogue, exercices
+vues_etats.py        état de TVA et exports
+vues_courriel.py     envoi par e-mail et relances
+relances.py          service de relances automatiques, société par société
+icones.py            icônes au trait de l'interface (une seule famille, sans emoji ni fichier externe)
+tableur.py           fichiers Excel et CSV
+pdf.py               HTML → PDF avec Chromium
+courriel.py          envoi SMTP et modèles de messages
+fichiers.py          contrôle des fichiers envoyés
+montant_lettres.py   montants en lettres
+migrate_sqlite.py    reprise de l'ancienne base SQLite dans l'espace d'une société
+templates/           pages HTML
+static/              logo du logiciel et icône de l'onglet du navigateur
+tests/               tests automatiques (python tests/lancer.py)
+Dockerfile           image de l'application (gunicorn, Chromium, utilisateur non-root)
+docker-compose.yml   db + app + relances + caddy
+Caddyfile            reverse proxy HTTPS
+install.sh           installation Ubuntu 24.04
+securiser-serveur.sh pare-feu, fail2ban, mises à jour automatiques, sauvegarde quotidienne
+backup.sh            sauvegarde chiffrée base + logos
+restore.sh           vérification et restauration d'une sauvegarde
+.env.example         modèle de configuration
+```

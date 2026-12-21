@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% set dt = DOC_TYPES[doc_type] %}
+{% set tiers_label = 'Fournisseur' if dt.tiers == 'fournisseur' else 'Client' %}
+{% set payable = doc_type in TYPES_STATUT %}
+{% set chaine = doc_type in TRANSFORMATIONS and not payable %}
+{% block title %}{{ dt.pluriel }}{% endblock %}
+{% block extra_style %}
+<style>
+  .filter-bar { background:var(--white); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); padding:14px 18px; margin-bottom:16px; }
+  .filter-bar form { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+  .filter-group { display:flex; flex-direction:column; gap:4px; }
+  .filter-group label { font-size:11px; }
+  .badge-total { background:var(--gold-soft); color:var(--gold-2); border-radius:12px; padding:3px 12px; font-size:12px; font-weight:700; font-family:var(--sans); }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  tr.annule td:not(.actions):not(.etat) { opacity:.5; text-decoration:line-through; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% if dt.sens == 'achat' %}
+<div class="tabs">
+  {% for t in ('commande_achat', 'achat', 'avoir_achat') %}
+  <a href="{{ BASE }}/documents?type={{ t }}" class="btn btn-sm {{ 'btn-primary' if doc_type == t else 'btn-secondary' }}">{{ ico(DOC_TYPES[t].icon) }} {{ DOC_TYPES[t].pluriel }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+<div class="entete-page">
+  <h2>{{ dt.pluriel }} <span class="badge-total">{{ docs|length }}</span></h2>
+  {% if not lecture_seule %}
+  <a href="{{ BASE }}/documents/new?type={{ doc_type }}" class="btn btn-primary">{{ ico('plus') }} {{ dt.label }}</a>
+  {% endif %}
+</div>
+
+<div class="filter-bar">
+  <form method="GET">
+    <input type="hidden" name="type" value="{{ doc_type }}">
+    <div class="filter-group">
+      <label>Exercice</label>
+      <select name="exercice" onchange="this.form.submit()">
+        <option value="">Tous</option>
+        {% for ex in exercices %}
+        <option value="{{ ex }}" {% if ex==exercice %}selected{% endif %}>{{ ex }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-group">
+      <label>{{ tiers_label }}</label>
+      <select name="client_id">
+        <option value="">Tous</option>
+        {% for cl in clients %}
+        <option value="{{ cl.id }}" {% if cl.id|string == client_id %}selected{% endif %}>{{ cl.raison_sociale }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-group">
+      <label>Du</label>
+      <input type="date" name="date_debut" value="{{ date_debut }}">
+    </div>
+    <div class="filter-group">
+      <label>Au</label>
+      <input type="date" name="date_fin" value="{{ date_fin }}">
+    </div>
+    {% if payable or chaine %}
+    <div class="filter-group">
+      <label>État</label>
+      <select name="statut">
+        <option value="">Tous</option>
+        {% if payable %}
+        <option value="en_cours" {% if statut == 'en_cours' %}selected{% endif %}>Non soldées</option>
+        <option value="retard" {% if statut == 'retard' %}selected{% endif %}>En retard</option>
+        <option value="paye" {% if statut == 'paye' %}selected{% endif %}>Payées</option>
+        <option value="annule" {% if statut == 'annule' %}selected{% endif %}>Annulées</option>
+        {% else %}
+        <option value="en_cours" {% if statut == 'en_cours' %}selected{% endif %}>En cours</option>
+        <option value="valide" {% if statut == 'valide' %}selected{% endif %}>Traités</option>
+        {% endif %}
+      </select>
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:6px;align-items:flex-end">
+      <button type="submit" class="btn btn-primary">Filtrer</button>
+      <a href="{{ BASE }}/documents?type={{ doc_type }}" class="btn btn-secondary">Réinitialiser</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead>
+        <tr>
+          <th>Numéro</th>
+          <th>{{ tiers_label }}</th>
+          <th>Date</th>
+          <th>Échéance</th>
+          <th class="num">HT</th>
+          <th class="num">TVA</th>
+          <th class="num">Net TTC</th>
+          {% if payable %}<th class="num">Reste dû</th>{% endif %}
+          <th>État</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in docs %}
+        {% set e = etat(d) %}
+        <tr class="{{ 'annule' if d.statut == 'annule' }}">
+          <td><a href="{{ BASE }}/documents/{{ d.id }}" style="color:var(--ink);text-decoration:none"><strong>{{ d.numero }}</strong></a>{% if d.verrouille %} {{ ico('cadenas') }}{% endif %}</td>
+          <td>{{ d.client_nom or '—' }}</td>
+          <td>{{ d.date_doc | date_fr }}</td>
+          <td>{{ (d.echeance_eff if payable else d.date_echeance) | date_fr or '—' }}</td>
+          <td class="num">{{ d.total_ht|tnd }}</td>
+          <td class="num">{{ d.total_tva|tnd }}</td>
+          <td class="num" style="font-weight:600">{{ d.total_net|tnd }}</td>
+          {% if payable %}<td class="num">{% if d.statut == 'annule' %}—{% else %}{{ d.reste|tnd }}{% endif %}</td>{% endif %}
+          <td class="etat"><span class="badge badge-{{ e[0] }}">{{ e[1] }}</span></td>
+          <td class="actions">
+            <a href="{{ BASE }}/documents/{{ d.id }}" class="btn btn-secondary btn-sm" title="Ouvrir" aria-label="Ouvrir">{{ ico('voir') }}</a>
+            {% if doc_type in TYPES_AUTO %}
+            <a href="{{ BASE }}/documents/{{ d.id }}/pdf" target="_blank" class="btn btn-secondary btn-sm" title="Imprimer" aria-label="Imprimer">{{ ico('imprimer') }}</a>
+            {% endif %}
+            {% if not d.verrouille and not lecture_seule %}
+            <a href="{{ BASE }}/documents/{{ d.id }}/edit" class="btn btn-secondary btn-sm" title="Modifier" aria-label="Modifier">{{ ico('modifier') }}</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 10 if payable else 9 }}" class="empty">Aucun document trouvé</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if docs %}
+      <tfoot>
+        <tr>
+          <td colspan="4">Total (hors annulés)</td>
+          <td class="num">{{ totaux.total_ht|tnd }}</td>
+          <td class="num">{{ totaux.total_tva|tnd }}</td>
+          <td class="num">{{ totaux.total_net|tnd }}</td>
+          {% if payable %}<td class="num">{{ totaux.reste|tnd }}</td>{% endif %}
+          <td colspan="2">TND</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+{% endblock %}

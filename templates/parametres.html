@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Paramètres{% endblock %}
+{% block extra_style %}
+<style>
+  .sec { margin-bottom:22px; padding-bottom:18px; border-bottom:1px solid var(--line); }
+  .sec:last-of-type { border-bottom:0; margin-bottom:8px; padding-bottom:0; }
+  .sec h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:12px; }
+  .aide { font-size:11px; color:var(--ink-2); }
+  .note { background:var(--gold-soft); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px; }
+  .trois { grid-template-columns:repeat(3, 1fr); }
+  @media(max-width:860px){ .trois { grid-template-columns:1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="card" style="max-width:900px;margin:0 auto">
+  <div class="card-header"><h2>Paramètres de la société</h2></div>
+  <div class="card-body">
+    <form method="POST">
+      <div class="sec">
+        <h3>Société</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Raison sociale *</label>
+            <input type="text" name="raison_sociale" value="{{ cabinet.raison_sociale }}" required>
+          </div>
+          <div class="form-group">
+            <label>Matricule fiscal</label>
+            <input type="text" name="matricule_fiscal" value="{{ cabinet.matricule_fiscal }}" placeholder="0000000A/A/M/000">
+          </div>
+          <div class="form-group full">
+            <label>Adresse</label>
+            <textarea name="adresse" rows="2">{{ cabinet.adresse }}</textarea>
+          </div>
+          <div class="form-group">
+            <label>Téléphone</label>
+            <input type="text" name="tel" value="{{ cabinet.tel }}">
+          </div>
+          <div class="form-group">
+            <label>E-mail</label>
+            <input type="email" name="email" value="{{ cabinet.email }}">
+          </div>
+          <div class="form-group full">
+            <label>RIB / coordonnées bancaires</label>
+            <input type="text" name="rib" value="{{ cabinet.rib }}" placeholder="Banque — RIB">
+          </div>
+          <div class="form-group full">
+            <label>Mention légale (bas de facture)</label>
+            <textarea name="mention_legale" rows="2">{{ cabinet.mention_legale }}</textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Logo</h3>
+        <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+          {% if cabinet.logo_url %}
+          <div>
+            <img src="{{ cabinet.logo_url }}" alt="Logo" style="max-height:70px;max-width:200px;border:1px solid var(--line);border-radius:6px;padding:6px;background:#fff">
+            <div class="aide" style="margin-top:4px">Logo actuel</div>
+          </div>
+          {% endif %}
+          <div style="flex:1;min-width:240px">
+            <label>Importer un fichier</label>
+            <div style="display:flex;gap:8px;margin-top:6px">
+              <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1">
+              <button type="button" onclick="uploadLogo()" class="btn btn-secondary">Importer</button>
+            </div>
+            <label style="margin-top:10px;display:block">Ou adresse https</label>
+            <input type="text" name="logo_url" id="logoUrl" value="{{ cabinet.logo_url or '' }}" placeholder="https://…" style="margin-top:5px;width:100%">
+            <span class="aide">PNG, JPG, GIF ou WEBP — imprimé en haut des documents.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Exercice, TVA et timbre</h3>
+        <div class="form-grid trois">
+          <div class="form-group">
+            <label>Exercice courant</label>
+            <input type="text" name="exercice_courant" value="{{ cabinet.exercice_courant or '' }}" placeholder="{{ today[:4] }}" maxlength="4" pattern="\d{4}">
+            <span class="aide">Proposé sur les nouveaux documents.</span>
+          </div>
+          <div class="form-group">
+            <label>Taux de TVA proposés</label>
+            <input type="text" name="tva_rates" value="{{ cabinet.tva_rates or '0,7,13,19' }}" placeholder="0,7,13,19">
+            <span class="aide">Séparés par des virgules.</span>
+          </div>
+          <div class="form-group">
+            <label>Timbre fiscal (TND)</label>
+            <input type="number" name="timbre" value="{{ cabinet.timbre }}" step="0.001" min="0">
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Retenue à la source et délais de paiement</h3>
+        <div class="note">Les taux et la base de la retenue à la source changent avec les lois de finances : faites-les valider par votre comptable.</div>
+        <div class="form-grid trois">
+          <div class="form-group">
+            <label>Taux de retenue proposés (% du TTC)</label>
+            <input type="text" name="rs_rates" value="{{ cabinet.rs_rates }}" placeholder="0.5,1,1.5,3,5,10,15">
+            <span class="aide">Séparés par des virgules ; décimales avec un point.</span>
+          </div>
+          <div class="form-group">
+            <label>Délai de paiement par défaut (jours)</label>
+            <input type="number" name="delai_paiement" value="{{ cabinet.delai_paiement }}" min="0" max="365">
+            <span class="aide">Échéance d'une facture saisie sans date d'échéance.</span>
+          </div>
+          <div class="form-group" style="justify-content:center">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+              <input type="checkbox" name="rs_base_timbre" {% if cabinet.rs_base_timbre %}checked{% endif %} style="width:auto">
+              Inclure le timbre fiscal dans la base de la retenue
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Numérotation des documents</h3>
+        <div class="note">Le préfixe est la partie fixe ; le numéro d'ordre est ajouté automatiquement, par exemple <strong>FA-2026-0001</strong>.</div>
+        <div class="form-grid trois">
+          {% for nom, lab in [('prefix_devis', 'Devis'), ('prefix_commande', 'Bon de commande client'), ('prefix_livraison', 'Bon de livraison'),
+                              ('prefix_facture', 'Facture'), ('prefix_avoir', 'Avoir'), ('prefix_commande_achat', 'Bon de commande fournisseur')] %}
+          <div class="form-group">
+            <label>Préfixe — {{ lab }}</label>
+            <input type="text" name="{{ nom }}" value="{{ cabinet[nom] }}" maxlength="8" pattern="[A-Za-z0-9]+">
+          </div>
+          {% endfor %}
+          <div class="form-group">
+            <label>Format du numéro</label>
+            <select name="num_format">
+              {% for val, lab in NUM_FORMATS %}
+              <option value="{{ val }}" {% if cabinet.num_format == val %}selected{% endif %}>{{ lab }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end">
+        <button type="submit" class="btn btn-success">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card" style="max-width:900px;margin:16px auto 0" id="email">
+  <div class="card-header"><h2>E-mail : envoi des documents et relances</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/parametres/email">
+      <div class="sec">
+        <h3>Serveur d'envoi (SMTP)</h3>
+        <div class="note">Ces réglages sont fournis par votre hébergeur de messagerie. Le mot de passe n'est jamais réaffiché.</div>
+        <div class="form-grid trois">
+          <div class="form-group">
+            <label>Serveur</label>
+            <input type="text" name="smtp_host" value="{{ cabinet.smtp_host }}" placeholder="smtp.exemple.tn" maxlength="253">
+          </div>
+          <div class="form-group">
+            <label>Port</label>
+            <input type="number" name="smtp_port" value="{{ cabinet.smtp_port }}" min="1" max="65535">
+          </div>
+          <div class="form-group">
+            <label>Sécurité</label>
+            <select name="smtp_securite">
+              {% for k, lab in SECURITES.items() %}<option value="{{ k }}" {% if cabinet.smtp_securite == k %}selected{% endif %}>{{ lab }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Identifiant</label>
+            <input type="text" name="smtp_user" value="{{ cabinet.smtp_user }}" autocomplete="off" maxlength="200">
+          </div>
+          <div class="form-group">
+            <label>Mot de passe</label>
+            <input type="password" name="smtp_password" value="" autocomplete="new-password" placeholder="{{ '•••••••• (inchangé)' if cabinet.smtp_password_defini else 'non défini' }}">
+            {% if cabinet.smtp_password_defini %}
+            <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" name="smtp_password_effacer" style="width:auto"> Effacer le mot de passe enregistré</label>
+            {% endif %}
+          </div>
+          <div class="form-group">
+            <label>Adresse d'expédition</label>
+            <input type="text" name="email_expediteur" value="{{ cabinet.email_expediteur }}" placeholder="{{ cabinet.email or 'facturation@exemple.tn' }}">
+            <span class="aide">Vide : l'e-mail de la société.</span>
+          </div>
+          <div class="form-group">
+            <label>Copie cachée de chaque envoi</label>
+            <input type="text" name="email_copie" value="{{ cabinet.email_copie }}" placeholder="archive@exemple.tn">
+            <span class="aide">Facultatif : pour garder une trace dans votre messagerie.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Message accompagnant un document</h3>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>Objet</label>
+            <input type="text" name="email_objet" value="{{ cabinet.email_objet or modeles.email_objet }}" maxlength="200">
+          </div>
+          <div class="form-group full">
+            <label>Message</label>
+            <textarea name="email_message" rows="7">{{ cabinet.email_message or modeles.email_message }}</textarea>
+            <span class="aide">Variables : {% for v in variables %}<code>{{ '{' ~ v ~ '}' }}</code>{{ ' ' }}{% endfor %}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h3>Relances automatiques des factures impayées</h3>
+        <div class="form-grid trois">
+          <div class="form-group full">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+              <input type="checkbox" name="relance_active" {% if cabinet.relance_active %}checked{% endif %} style="width:auto">
+              Envoyer automatiquement une relance aux clients dont une facture est en retard
+            </label>
+          </div>
+          <div class="form-group">
+            <label>Première relance (jours après l'échéance)</label>
+            <input type="number" name="relance_delai" value="{{ cabinet.relance_delai }}" min="0" max="365">
+          </div>
+          <div class="form-group">
+            <label>Intervalle entre deux relances (jours)</label>
+            <input type="number" name="relance_intervalle" value="{{ cabinet.relance_intervalle }}" min="1" max="365">
+          </div>
+          <div class="form-group">
+            <label>Nombre maximal de relances</label>
+            <input type="number" name="relance_max" value="{{ cabinet.relance_max }}" min="1" max="20">
+          </div>
+          <div class="form-group full">
+            <label>Objet de la relance</label>
+            <input type="text" name="relance_objet" value="{{ cabinet.relance_objet or modeles.relance_objet }}" maxlength="200">
+          </div>
+          <div class="form-group full">
+            <label>Message de relance</label>
+            <textarea name="relance_message" rows="8">{{ cabinet.relance_message or modeles.relance_message }}</textarea>
+            <span class="aide">La facture est jointe en PDF. Un client peut être exclu des relances depuis sa fiche.</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end">
+        <button type="submit" class="btn btn-success">Enregistrer les réglages d'e-mail</button>
+      </div>
+    </form>
+
+    <form method="POST" action="{{ BASE }}/parametres/email-test" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:220px">
+        <label style="display:block;margin-bottom:4px">Vérifier les réglages enregistrés : envoyer un message d'essai à</label>
+        <input type="text" name="a" value="{{ cabinet.email }}" required style="width:100%" placeholder="vous@exemple.tn">
+      </div>
+      <button type="submit" class="btn btn-secondary">Envoyer l'essai</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+async function uploadLogo() {
+  const file = document.getElementById('logoFile').files[0];
+  if (!file) { alert("Choisissez d'abord un fichier."); return; }
+  const fd = new FormData();
+  fd.append('logo_file', file);
+  const res = await fetch('{{ BASE }}/upload-logo', {method: 'POST', body: fd});
+  const data = await res.json();
+  if (data.ok) { location.reload(); } else { alert('Erreur : ' + (data.error || 'inconnue')); }
+}
+</script>
+{% endblock %}

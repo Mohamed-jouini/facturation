@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Modifier' if client else 'Nouveau' }} {{ tt.label|lower }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:720px;margin:0 auto">
+  <div class="card-header">
+    <h2>{{ 'Modifier le' if client else 'Nouveau' }} {{ tt.label|lower }}</h2>
+  </div>
+  <div class="card-body">
+    <form method="POST">
+      <div class="form-grid">
+        <div class="form-group full">
+          <label>Raison sociale *</label>
+          <input type="text" name="raison_sociale" value="{{ client.raison_sociale if client else '' }}" required>
+        </div>
+        <div class="form-group">
+          <label>Matricule fiscal</label>
+          <input type="text" name="matricule_fiscal" value="{{ client.matricule_fiscal if client else '' }}" placeholder="0000000A/A/M/000">
+        </div>
+        <div class="form-group">
+          <label>Téléphone</label>
+          <input type="text" name="tel" value="{{ client.tel if client else '' }}">
+        </div>
+        <div class="form-group">
+          <label>E-mail{{ ' (envoi des factures et relances)' if kind == 'clients' else ' (envoi des bons de commande)' }}</label>
+          <input type="text" name="email" value="{{ client.email if client else '' }}" placeholder="adresse@exemple.tn">
+        </div>
+        <div class="form-group">
+          <label>Retenue à la source habituelle (% du TTC)</label>
+          <input type="number" name="rs_taux" value="{{ client.rs_taux|nb if client else 0 }}" min="0" max="100" step="0.01">
+          <span class="muted" style="font-size:11px">Proposée sur chaque nouvelle facture {{ 'de ce client' if kind == 'clients' else 'de ce fournisseur' }} ; 0 = aucune.</span>
+        </div>
+        <div class="form-group full">
+          <label>Adresse</label>
+          <textarea name="adresse" rows="2">{{ client.adresse if client else '' }}</textarea>
+        </div>
+        <div class="form-group full">
+          <label>Notes</label>
+          <textarea name="notes" rows="2">{{ client.notes if client else '' }}</textarea>
+        </div>
+        {% if kind == 'clients' %}
+        <div class="form-group full">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+            <input type="checkbox" name="sans_relance" {% if client and client.sans_relance %}checked{% endif %} style="width:auto">
+            Ne jamais envoyer de relance automatique à ce client
+          </label>
+        </div>
+        {% endif %}
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+        <a href="{{ BASE }}/{{ kind }}" class="btn btn-secondary">Annuler</a>
+        <button type="submit" class="btn btn-success">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

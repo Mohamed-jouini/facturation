@@ -1,0 +1,12 @@
+.env
+.env.*
+*.bak
+*.md
+backups/
+tests/
+__pycache__/
+.git/
+.claude/
+docker-compose.yml
+Caddyfile
+*.sh

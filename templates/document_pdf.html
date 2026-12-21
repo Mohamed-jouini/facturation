@@ -1,0 +1,303 @@
+{#- Document imprimable : devis, bons de commande et de livraison, facture, avoir -#}
+{% set dt = DOC_TYPES.get(doc.type, {}) %}
+{% set sans_prix = sans_prix|default(false) %}
+{% set L = {'titre': dt.label, 'no': 'N°', 'date': 'Date', 'ech': 'Échéance',
+            'n': 'N°', 'desc': 'Désignation', 'qte': 'Qté', 'pu': 'P.U. HT', 'rem': 'Remise', 'tva': 'TVA', 'mt': 'Montant HT',
+            'ht': 'Total HT', 'ttc': 'Total TTC', 'timbre': 'Timbre fiscal',
+            'paiement': 'Informations de paiement', 'rs': 'Raison sociale', 'mf': 'Matricule fiscal', 'rib': 'RIB', 'notes': 'Notes',
+            'lettres': 'Arrêté le présent document à la somme de :', 'signature': 'Cachet et signature', 'tel': 'Tél',
+            'base': 'base', 'devise': 'TND', 'paye': 'PAYÉ', 'annule': 'ANNULÉ', 'imprimer': 'Imprimer',
+            'a': {'facture': 'Facturé à :', 'avoir': 'Client :', 'commande': 'Client :', 'livraison': 'Livré à :',
+                  'commande_achat': 'Fournisseur :'}.get(doc.type, 'Destinataire :'),
+            'net': {'facture': 'Net à payer', 'avoir': "Total de l'avoir"}.get(doc.type, 'Total TTC'),
+            'ret': 'Retenue à la source', 'ret_tva': 'Retenue de TVA', 'apres': 'À régler après retenue'} %}
+{#- Coordonnées bancaires : seulement sur les documents que le client doit nous payer -#}
+{% set avec_paiement = doc.type in ('devis', 'commande', 'facture', 'avoir') %}
+{#- Logo : intégré à la page quand elle sert à fabriquer le fichier PDF -#}
+{% set logo = cabinet.logo_url if logo_src is not defined else logo_src %}
+{#- Échéance imprimée : celle saisie, sinon le délai de paiement par défaut pour une facture -#}
+{% set echeance = doc.date_echeance or (doc.echeance_eff if doc.type == 'facture' else none) %}
+{% set avec_remise = not sans_prix and totaux.lignes|selectattr('remise')|list|length > 0 %}
+{% set nb_col = 3 if sans_prix else (7 if avec_remise else 6) %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+{% if pour_pdf|default(false) %}<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'">{% endif %}
+<title>{{ L.titre }} {{ doc.numero }}</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --noir: #151413; --creme: #F8F2E9; --creme-2: #EFE6D8; --trait: #E2D6C2;
+    --or: #B8914F; --or-clair: #DDBB7C; --or-fonce: #8E6C33; --encre: #1E1C1A; --gris: #6E675C;
+    --serif: "Cormorant Garamond", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
+    --sans: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mx: 17mm;                                   /* marge latérale */
+  }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: var(--sans); font-size: 10.5pt; color: var(--encre); background: #D9D4CB; }
+
+  .page { width: 210mm; min-height: 296mm; margin: 10mm auto; background: var(--creme); display: flex; flex-direction: column;
+          position: relative; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  @media print { body { background: var(--creme); } .page { margin: 0; box-shadow: none; overflow: visible; } .no-print { display: none !important; } }
+
+  .btn-print { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 100; background: var(--noir); color: var(--or-clair);
+               border: 1px solid var(--or); padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px var(--sans); }
+
+  /* ── En-tête : noir, vague dorée ── */
+  .tete { position: relative; height: 50mm; flex: none; }
+  .tete svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .marque { position: absolute; top: 9mm; inset-inline-start: var(--mx); max-width: 92mm; color: var(--or-clair); }
+  .marque img { max-height: 24mm; max-width: 80mm; object-fit: contain; display: block; }
+  .marque .nom { font-family: var(--serif); font-size: 27pt; line-height: 1.05; letter-spacing: .06em; text-transform: uppercase;
+                 background: linear-gradient(100deg, var(--or) 0%, var(--or-clair) 45%, var(--or) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .marque .sous { font-size: 7.5pt; letter-spacing: .28em; text-transform: uppercase; color: var(--or); margin-top: 2.5mm; }
+  .titre { position: absolute; bottom: 3mm; inset-inline-end: var(--mx); font-size: 22pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+
+  .corps { padding: 0 var(--mx); flex: 1; display: flex; flex-direction: column; }
+
+  /* ── Destinataire + références ── */
+  .haut { display: flex; justify-content: space-between; gap: 12mm; margin-top: 4mm; }
+  .eti { font-size: 8.5pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--or-fonce); margin-bottom: 2mm; }
+  .client { max-width: 95mm; line-height: 1.65; font-size: 10pt; color: #37332E; }
+  .client b { display: block; font-size: 12pt; color: var(--encre); margin-bottom: .5mm; }
+  .refs { border-collapse: collapse; font-size: 10pt; flex: none; align-self: flex-start; }
+  .refs td { padding: 1.1mm 0; vertical-align: top; }
+  .refs td:first-child { font-weight: 700; font-size: 8.5pt; letter-spacing: .08em; text-transform: uppercase; padding-inline-end: 6mm; white-space: nowrap; }
+  .refs td:first-child::after { content: " :"; }
+
+
+  /* ── Lignes ── */
+  .lignes { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 1mm; font-size: 10pt; }
+  .lignes thead { display: table-header-group; } .lignes tfoot { display: table-footer-group; }
+  .lignes .esp th, .lignes .esp td { height: 5mm; padding: 0; background: none; border: 0; }   /* marge répétée à chaque page */
+  .lignes thead tr:not(.esp) th { background: var(--noir); color: var(--or-clair); font-size: 8.5pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+                   padding: 2.8mm 4mm; text-align: end; white-space: nowrap; }
+  .lignes thead tr:not(.esp) th:first-child { border-start-start-radius: 2.5mm; text-align: start; }
+  .lignes thead tr:not(.esp) th:last-child { border-start-end-radius: 2.5mm; }
+  .lignes thead tr:not(.esp) th.g, .lignes tbody td.g { text-align: start; } .lignes thead tr:not(.esp) th.c, .lignes tbody td.c { text-align: center; }
+  .lignes tbody td { padding: 2.1mm 4mm; text-align: end; vertical-align: top; border-bottom: 1px solid var(--trait); border-inline-end: 1px solid var(--trait);
+                     font-variant-numeric: tabular-nums; white-space: nowrap; background: rgba(255,255,255,.3); }
+  .lignes tbody td:first-child { border-inline-start: 1px solid var(--or); font-weight: 700; text-align: start; }
+  .lignes tbody td:last-child { border-inline-end: 1px solid var(--or); }
+  .lignes tbody tr:last-child td { border-bottom: 1px solid var(--or); }
+  .lignes tbody tr:last-child td:first-child { border-end-start-radius: 2.5mm; }
+  .lignes tbody tr:last-child td:last-child { border-end-end-radius: 2.5mm; }
+  .lignes tbody td.g { white-space: pre-line; overflow-wrap: anywhere; text-align: start; }
+  .lignes tr { break-inside: avoid; }
+
+  /* ── Bas : paiement + totaux ── */
+  .bas { display: flex; justify-content: space-between; gap: 10mm; margin-top: 2mm; break-inside: avoid; }
+  .gauche { flex: 1; min-width: 0; font-size: 9.5pt; line-height: 1.7; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 0 4mm; color: #37332E; }
+  .kv span:nth-child(odd)::after { content: " :"; }
+  .kv span:nth-child(odd) { white-space: nowrap; color: var(--gris); }
+  .kv span:nth-child(even) { overflow-wrap: anywhere; }
+  .notes { margin-top: 4mm; white-space: pre-line; color: #37332E; }
+  .droite { width: 78mm; flex: none; align-self: flex-start; }
+  .totaux { border: 1px solid var(--trait); border-radius: 2.5mm; overflow: hidden; background: var(--creme-2); }
+  .retenue { margin-top: 2mm; padding: 0 5mm; font-size: 8.5pt; color: var(--gris); font-variant-numeric: tabular-nums; }
+  .retenue div { display: flex; justify-content: space-between; gap: 4mm; padding: .6mm 0; }
+  .retenue .fort { color: var(--encre); font-weight: 700; border-top: 1px solid var(--trait); margin-top: .8mm; padding-top: 1.2mm; }
+  .signatures { display: flex; justify-content: space-between; gap: 14mm; margin-top: 8mm; }
+  .signatures .signature { margin: 0; flex: 1; width: auto; }
+  .signatures .cadre { height: 26mm; }
+  .totaux .l { display: flex; justify-content: space-between; gap: 4mm; padding: 1.5mm 5mm; font-size: 9.5pt; font-variant-numeric: tabular-nums; }
+  .totaux .l:first-child { padding-top: 3.2mm; } .totaux .l.fin { padding-bottom: 3.2mm; }
+  .totaux .l span:first-child { font-weight: 700; font-size: 8.5pt; letter-spacing: .06em; text-transform: uppercase; }
+  .totaux .l small { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--gris); font-size: 8pt; }
+  .totaux .net { display: flex; justify-content: space-between; align-items: center; gap: 4mm; background: var(--noir); color: var(--or-clair);
+                 padding: 3.2mm 5mm; font-size: 13pt; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .totaux .net span:first-child { font-size: 10.5pt; letter-spacing: .08em; text-transform: uppercase; }
+
+  .lettres { margin-top: 4mm; font-size: 9.5pt; break-inside: avoid; }
+  .lettres b { font-family: var(--serif); font-size: 12pt; font-weight: 600; color: var(--encre); line-height: 1.3; display: block; }
+  .signature { margin-top: 3mm; margin-inline-start: auto; width: 78mm; text-align: center; break-inside: avoid; }
+  .signature .cadre { height: 11mm; border-bottom: 1px solid var(--or); }
+  .signature span { display: block; margin-top: 2mm; font-size: 7.5pt; letter-spacing: .3em; text-transform: uppercase; color: var(--gris); }
+  .mention { margin-top: 4mm; font-size: 8pt; color: var(--gris); text-align: center; font-style: italic; }
+
+  /* ── Pied : vague dorée, noir ── */
+  .pied { position: relative; height: 28mm; flex: none; margin-top: auto; break-inside: avoid; }
+  .pied svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .pied .txt { position: absolute; bottom: 3.5mm; inset-inline: var(--mx); display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm;
+               color: #F1E9DB; font-size: 8.5pt; line-height: 1.75; }
+  .pied .txt i { color: var(--or-clair); margin-inline-end: 2mm; display: inline-block; width: 3.6mm; text-align: center; }
+  .pied .txt i svg { height: 2.9mm; width: auto; vertical-align: -0.5mm; position: static; display: inline; }
+  .pied .d { text-align: end; max-width: 80mm; }
+  .pousse { flex: 1; min-height: 3mm; }
+
+  .filigrane { position: absolute; top: 46%; left: 50%; transform: translate(-50%,-50%) rotate(-28deg); font-size: 90pt; font-weight: 900;
+               letter-spacing: .06em; color: var(--or); opacity: .09; pointer-events: none; white-space: nowrap; z-index: 2; }
+  .filigrane.annule { color: #A6533F; opacity: .11; }
+</style>
+</head>
+<body>
+<button class="btn-print no-print" onclick="window.print()">{{ ico('imprimer') }} {{ L.imprimer }}</button>
+
+<div class="page">
+  {% if doc.statut == 'paye' %}<div class="filigrane">{{ L.paye }}</div>{% endif %}
+  {% if doc.statut == 'annule' %}<div class="filigrane annule">{{ L.annule }}</div>{% endif %}
+
+  <!-- En-tête -->
+  <div class="tete">
+    <svg viewBox="0 0 210 68" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="or" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#8E6C33"/><stop offset=".35" stop-color="#E3C487"/>
+          <stop offset=".7" stop-color="#B8914F"/><stop offset="1" stop-color="#E3C487"/>
+        </linearGradient>
+      </defs>
+      <path d="M0,0 H210 V7 C178,13 150,13 128,30 C104,49 84,63 54,65 C34,66.5 14,64 0,61 Z" fill="url(#or)"/>
+      <path d="M0,0 H210 V4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#151413"/>
+    </svg>
+    <div class="marque">
+      {% if logo %}
+        <img src="{{ logo }}" alt="{{ cabinet.raison_sociale }}">
+      {% else %}
+        <div class="nom">{{ cabinet.raison_sociale or APP_NAME }}</div>
+      {% endif %}
+      {% if logo and cabinet.raison_sociale %}<div class="sous">{{ cabinet.raison_sociale }}</div>{% endif %}
+    </div>
+    <div class="titre">{{ L.titre }}</div>
+  </div>
+
+  <div class="corps">
+    <div class="haut">
+      <div class="client">
+        <div class="eti">{{ L.a }}</div>
+        <b>{{ doc.client_nom or '—' }}</b>
+        {% if doc.client_adresse %}<div style="white-space:pre-line">{{ doc.client_adresse }}</div>{% endif %}
+        {% if doc.client_mf %}<div>{{ L.mf }} : {{ doc.client_mf }}</div>{% endif %}
+        {% if doc.client_tel %}<div>{{ L.tel }} : {{ doc.client_tel }}</div>{% endif %}
+        {% if doc.client_email %}<div>{{ doc.client_email }}</div>{% endif %}
+      </div>
+      <table class="refs">
+        <tr><td>{{ L.titre }} {{ L.no }}</td><td>{{ doc.numero }}</td></tr>
+        <tr><td>{{ L.date }}</td><td>{{ doc.date_doc | date_fr }}</td></tr>
+        {% if echeance %}<tr><td>{{ L.ech }}</td><td>{{ echeance | date_fr }}</td></tr>{% endif %}
+      </table>
+    </div>
+
+    <table class="lignes">
+      <thead>
+        <tr class="esp"><th colspan="{{ nb_col }}"></th></tr>
+        <tr>
+          <th style="width:10mm">{{ L.n }}</th>
+          <th class="g">{{ L.desc }}</th>
+          <th class="c">{{ L.qte }}</th>
+          {% if not sans_prix %}
+          <th>{{ L.pu }}</th>
+          {% if avec_remise %}<th>{{ L.rem }}</th>{% endif %}
+          <th>{{ L.tva }}</th>
+          <th>{{ L.mt }}</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tfoot><tr class="esp"><td colspan="{{ nb_col }}"></td></tr></tfoot>
+      <tbody>
+        {% for l in totaux.lignes %}
+        <tr>
+          <td>{{ '%02d'|format(loop.index) }}</td>
+          <td class="g">{{ l.description }}</td>
+          <td class="c">{{ l.quantite|nb }}</td>
+          {% if not sans_prix %}
+          <td>{{ l.prix_unitaire|tnd }}</td>
+          {% if avec_remise %}<td>{% if l.remise %}{{ l.remise|nb }}%{% else %}—{% endif %}</td>{% endif %}
+          <td>{{ l.tva|nb }}%</td>
+          <td>{{ l.ht|tnd }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="bas">
+      <div class="gauche">
+        {% if avec_paiement %}
+        <div class="eti">{{ L.paiement }}</div>
+        <div class="kv">
+          {% if cabinet.raison_sociale %}<span>{{ L.rs }}</span><span>{{ cabinet.raison_sociale }}</span>{% endif %}
+          {% if cabinet.matricule_fiscal %}<span>{{ L.mf }}</span><span>{{ cabinet.matricule_fiscal }}</span>{% endif %}
+          {% if cabinet.rib %}<span>{{ L.rib }}</span><span>{{ cabinet.rib }}</span>{% endif %}
+        </div>
+        {% endif %}
+        {% if doc.notes %}
+        <div class="notes" {% if not avec_paiement %}style="margin-top:0"{% endif %}><div class="eti">{{ L.notes }}</div>{{ doc.notes }}</div>
+        {% endif %}
+        {#- Montant en lettres : à côté des totaux, pour que la facture tienne sur une page -#}
+        {% if totaux.net_lettres and not sans_prix %}
+        <div class="lettres">
+          <div class="eti">{{ L.lettres }}</div>
+          <b>{{ totaux.net_lettres }}</b>
+        </div>
+        {% endif %}
+      </div>
+
+      {% if not sans_prix %}
+      <div class="droite">
+        <div class="totaux">
+          <div class="l"><span>{{ L.ht }}</span><span>{{ totaux.ht|tnd }} {{ L.devise }}</span></div>
+          {% for t in totaux.par_taux %}
+          <div class="l"><span>TVA {{ t.taux|nb }}% <small>({{ L.base }} {{ t.base|tnd }})</small></span><span>{{ t.tva|tnd }} {{ L.devise }}</span></div>
+          {% endfor %}
+          <div class="l {{ 'fin' if not totaux.timbre }}"><span>{{ L.ttc }}</span><span>{{ totaux.ttc|tnd }} {{ L.devise }}</span></div>
+          {% if totaux.timbre %}
+          <div class="l fin"><span>{{ L.timbre }}</span><span>{{ totaux.timbre|tnd }} {{ L.devise }}</span></div>
+          {% endif %}
+          <div class="net"><span>{{ L.net }}</span><span>{{ totaux.net|tnd }} {{ L.devise }}</span></div>
+        </div>
+        {% if totaux.rs or totaux.rs_tva %}
+        {#- Information : la retenue est opérée par le client au moment du paiement -#}
+        <div class="retenue">
+          {% if totaux.rs %}<div><span>{{ L.ret }} {{ doc.rs_taux|nb }} %</span><span>− {{ totaux.rs|tnd }} {{ L.devise }}</span></div>{% endif %}
+          {% if totaux.rs_tva %}<div><span>{{ L.ret_tva }} {{ doc.rs_tva_taux|nb }} %</span><span>− {{ totaux.rs_tva|tnd }} {{ L.devise }}</span></div>{% endif %}
+          <div class="fort"><span>{{ L.apres }}</span><span>{{ totaux.net_apres_retenue|tnd }} {{ L.devise }}</span></div>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    {% if doc.type == 'livraison' %}
+    <div class="signatures">
+      <div class="signature"><div class="cadre"></div><span>Livré par — cachet et signature</span></div>
+      <div class="signature"><div class="cadre"></div><span>Reçu par — nom, date et signature</span></div>
+    </div>
+    {% else %}
+    <div class="signature"><div class="cadre"></div><span>{{ L.signature }}</span></div>
+    {% endif %}
+
+    {#- Les conditions de paiement n'ont pas leur place sur un bon de livraison ou de commande fournisseur -#}
+    {% if cabinet.mention_legale and avec_paiement %}<div class="mention">{{ cabinet.mention_legale }}</div>{% endif %}
+    <div class="pousse"></div>
+  </div>
+
+  <!-- Pied -->
+  <div class="pied">
+    <svg viewBox="0 0 210 34" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="or2" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#E3C487"/><stop offset=".4" stop-color="#B8914F"/>
+          <stop offset=".75" stop-color="#E3C487"/><stop offset="1" stop-color="#8E6C33"/>
+        </linearGradient>
+      </defs>
+      <path d="M0,34 V15 C28,7 60,5.5 92,10.5 C124,15.5 150,15 176,8.5 C190,5 202,2 210,0 V34 Z" fill="url(#or2)"/>
+      <path d="M0,34 V17.5 C28,9.5 60,8 92,13 C124,18 150,17.5 176,11 C190,7.5 202,4.5 210,2.5 V34 Z" fill="#151413"/>
+    </svg>
+    <div class="txt">
+      <div>
+        {#- Pictogrammes dessinés : identiques à l'écran et dans le PDF, quelles que soient les polices du serveur -#}
+        {% if cabinet.tel %}<div><i><svg viewBox="0 0 10 16" aria-hidden="true"><rect x=".8" y=".8" width="8.4" height="14.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="12.6" r="1" fill="currentColor"/></svg></i>{{ cabinet.tel }}</div>{% endif %}
+        {% if cabinet.email %}<div><i><svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".8" y=".8" width="14.4" height="10.4" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.2 1.6 8 7l6.8-5.4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i>{{ cabinet.email }}</div>{% endif %}
+      </div>
+      <div class="d">
+        <div>{{ cabinet.raison_sociale }}</div>
+        {% if cabinet.adresse %}<div>{{ cabinet.adresse }}</div>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

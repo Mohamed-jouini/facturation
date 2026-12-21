@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ tt.pluriel }}{% endblock %}
+{% block content %}
+<div class="entete-page">
+  <h2>{{ tt.pluriel }}</h2>
+  <div class="actions">
+    <a href="{{ BASE }}/echeancier{{ '?sens=achat' if kind == 'fournisseurs' }}" class="btn btn-secondary">{{ ico('echeancier') }} Échéancier</a>
+    {% if not lecture_seule %}<a href="{{ BASE }}/{{ kind }}/new" class="btn btn-primary">{{ ico('plus') }} Nouveau {{ tt.label|lower }}</a>{% endif %}
+  </div>
+</div>
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Raison sociale</th><th>Matricule fiscal</th><th>Téléphone</th><th>E-mail</th>
+        <th style="text-align:center">Documents</th><th class="num">{{ 'Nous lui devons' if kind == 'fournisseurs' else 'Il nous doit' }}</th><th></th></tr></thead>
+      <tbody>
+        {% for c in clients %}
+        <tr>
+          <td><strong>{{ c.raison_sociale }}</strong>{% if c.rs_taux %} <span class="badge badge-emis" title="Retenue à la source habituelle">RS {{ c.rs_taux|nb }} %</span>{% endif %}</td>
+          <td>{{ c.matricule_fiscal or '—' }}</td>
+          <td>{{ c.tel or '—' }}</td>
+          <td>{{ c.email or '—' }}</td>
+          <td style="text-align:center">{{ c.nb_docs }}</td>
+          <td class="num" style="font-weight:600;{{ 'color:var(--bad)' if c.solde > 0.0005 }}">{{ c.solde|tnd }}</td>
+          <td class="actions">
+            <a href="{{ BASE }}/{{ kind }}/{{ c.id }}/releve" class="btn btn-secondary btn-sm" title="Relevé de compte" aria-label="Relevé de compte">{{ ico('releve') }}</a>
+            {% if not lecture_seule %}
+            <a href="{{ BASE }}/{{ kind }}/{{ c.id }}/edit" class="btn btn-secondary btn-sm" title="Modifier" aria-label="Modifier">{{ ico('modifier') }}</a>
+            <form method="POST" action="{{ BASE }}/{{ kind }}/{{ c.id }}/delete" style="display:inline"
+                  onsubmit="return confirm('Supprimer ce {{ tt.label|lower }} ?')">
+              <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">Aucun {{ tt.label|lower }} — <a href="{{ BASE }}/{{ kind }}/new">ajouter le premier</a></td></tr>
+        {% endfor %}
+      </tbody>
+      {% if clients %}
+      <tfoot><tr><td colspan="5">Total</td><td class="num">{{ total|tnd }}</td><td>TND</td></tr></tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+{% endblock %}

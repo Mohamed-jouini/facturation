@@ -1,0 +1,97 @@
+{#- Certificat de retenue à la source remis au fournisseur (nous sommes le payeur) -#}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Certificat de retenue {{ r.reference }}</title>
+<style>
+  @page { size: A4; margin: 16mm 18mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1E1C1A; background: #D9D4CB; }
+  .page { width: 210mm; min-height: 297mm; margin: 10mm auto; background: #fff; padding: 16mm 18mm; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  @media print { body { background: #fff; } .page { margin: 0; padding: 0; width: auto; min-height: 0; box-shadow: none; } .no-print { display: none !important; } }
+  .btn-print { position: fixed; top: 14px; right: 14px; background: #151413; color: #DDBB7C; border: 1px solid #B8914F; padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px "Segoe UI", Arial, sans-serif; }
+  .entete { text-align: center; margin-bottom: 8mm; }
+  .entete .pays { font-size: 9pt; letter-spacing: .12em; text-transform: uppercase; color: #6E675C; }
+  h1 { font-size: 14pt; margin-top: 3mm; text-transform: uppercase; letter-spacing: .03em; line-height: 1.35; }
+  .ref { display: flex; justify-content: space-between; margin-bottom: 6mm; font-size: 10pt; }
+  .bloc { border: 1px solid #1E1C1A; margin-bottom: 5mm; }
+  .bloc > .t { background: #1E1C1A; color: #fff; font-weight: 700; padding: 2mm 4mm; font-size: 9.5pt; letter-spacing: .04em; text-transform: uppercase; }
+  .bloc > .c { padding: 3.5mm 4mm; }
+  .kv { display: grid; grid-template-columns: 52mm 1fr; gap: 1.6mm 4mm; }
+  .kv span:nth-child(odd) { color: #6E675C; }
+  .kv span:nth-child(even) { font-weight: 600; overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 1px solid #1E1C1A; padding: 2.4mm 3mm; font-size: 10pt; }
+  th { background: #EFE6D8; text-align: center; font-size: 9pt; text-transform: uppercase; letter-spacing: .03em; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .lettres { margin-top: 3mm; font-size: 10pt; }
+  .bas { display: flex; justify-content: space-between; gap: 14mm; margin-top: 12mm; }
+  .bas .decl { flex: 1; font-size: 9.5pt; line-height: 1.6; }
+  .bas .sig { width: 78mm; text-align: center; font-size: 9.5pt; }
+  .bas .cadre { height: 34mm; border: 1px dashed #6E675C; margin-top: 2mm; }
+  .note { margin-top: 10mm; font-size: 8pt; color: #6E675C; text-align: center; }
+</style>
+</head>
+<body>
+<button class="btn-print no-print" onclick="window.print()">{{ ico('imprimer') }} Imprimer</button>
+<div class="page">
+  <div class="entete">
+    <div class="pays">République Tunisienne — Ministère des Finances</div>
+    <h1>{% if tva %}Certificat de retenue à la source<br>au titre de la taxe sur la valeur ajoutée{% else %}Certificat de retenue d'impôt sur le revenu<br>ou d'impôt sur les sociétés{% endif %}</h1>
+  </div>
+
+  <div class="ref">
+    <div>Certificat n° <strong>{{ r.reference or ('RS-' ~ r.id) }}</strong></div>
+    <div>Retenue effectuée le <strong>{{ r.date_reglement|date_fr }}</strong></div>
+  </div>
+
+  <div class="bloc">
+    <div class="t">A — Personne ou organisme payeur</div>
+    <div class="c kv">
+      <span>Matricule fiscal</span><span>{{ cabinet.matricule_fiscal or '—' }}</span>
+      <span>Dénomination</span><span>{{ cabinet.raison_sociale or '—' }}</span>
+      <span>Adresse</span><span>{{ cabinet.adresse or '—' }}</span>
+    </div>
+  </div>
+
+  <div class="bloc">
+    <div class="t">B — Retenue effectuée sur</div>
+    <div class="c">
+      <table>
+        <thead><tr><th style="text-align:left">Nature du paiement</th><th>{{ 'TVA facturée' if tva else 'Montant brut (TTC)' }}</th><th>Taux</th><th>Retenue</th><th>{{ 'TVA versée' if tva else 'Montant net' }}</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>{{ DOC_TYPES[doc.type].label }} n° {{ doc.numero }} du {{ doc.date_doc|date_fr }}</td>
+            <td class="n">{{ brut|tnd if brut is not none else '—' }}</td>
+            <td class="n">{{ (taux|nb ~ ' %') if taux else '—' }}</td>
+            <td class="n"><strong>{{ r.montant|tnd }}</strong></td>
+            <td class="n">{{ net|tnd if net is not none else '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="lettres">Montant de la retenue en toutes lettres : <strong>{{ lettres }}</strong></div>
+    </div>
+  </div>
+
+  <div class="bloc">
+    <div class="t">C — Bénéficiaire</div>
+    <div class="c kv">
+      <span>Matricule fiscal ou n° CIN</span><span>{{ doc.client_mf or '—' }}</span>
+      <span>Nom ou raison sociale</span><span>{{ doc.client_nom or '—' }}</span>
+      <span>Adresse</span><span>{{ doc.client_adresse or '—' }}</span>
+    </div>
+  </div>
+
+  <div class="bas">
+    <div class="decl">Je soussigné, certifie exacts les renseignements figurant sur le présent certificat et m'expose aux sanctions prévues par la loi pour toute inexactitude.</div>
+    <div class="sig">
+      Fait le {{ r.date_reglement|date_fr }}
+      <div>Cachet et signature du payeur</div>
+      <div class="cadre"></div>
+    </div>
+  </div>
+  <div class="note no-print">Vérifiez ce document par rapport au modèle officiel en vigueur avant de le remettre.</div>
+</div>
+</body>
+</html>

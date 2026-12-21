@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+{% set dt = DOC_TYPES[doc_type] %}
+{% set tiers_label = 'Fournisseur' if dt.tiers == 'fournisseur' else 'Client' %}
+{% set payable = doc_type in TYPES_STATUT %}
+{% set achat = dt.sens == 'achat' %}
+{% set avec_champ_timbre = doc_type not in ('livraison', 'commande_achat') %}
+{% block title %}{{ dt.label }} — {{ 'modification' if doc else 'création' }}{% endblock %}
+{% block extra_style %}
+<style>
+  .lignes-table { width:100%; border-collapse:collapse; font-size:13px; min-width:640px; }
+  .lignes-table td { padding:5px 6px; vertical-align:middle; }
+  .lignes-table input, .lignes-table select { padding:6px 8px; width:100%; font-size:12px; }
+  .total-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:12px 16px; }
+  .total-row { display:flex; justify-content:space-between; padding:5px 0; font-size:13px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  .total-row.net { border-bottom:none; font-weight:700; font-size:15px; }
+  .total-row.retenue { color:var(--ink-2); font-size:12.5px; }
+  .btn-add-ligne { display:inline-flex; align-items:center; gap:6px; background:var(--gold-soft); color:var(--gold-2); border:1px dashed var(--gold); border-radius:8px; padding:6px 14px; cursor:pointer; font-size:12px; font-family:inherit; font-weight:600; }
+  .btn-del-ligne { display:inline-flex; align-items:center; background:#fff; color:var(--bad); border:1px solid #E6C3B8; border-radius:7px; padding:5px 7px; cursor:pointer; font-size:12px; }
+  .btn-del-ligne:hover { background:#F5E1DA; }
+  .doc-grid { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:16px; align-items:start; }
+  .aide { font-size:11px; color:var(--ink-2); }
+  @media(max-width:1250px){ .doc-grid { grid-template-columns:minmax(0,1fr); } }
+</style>
+{% endblock %}
+
+{% block content %}
+<form method="POST" id="docForm" enctype="multipart/form-data">
+<input type="hidden" name="type" value="{{ doc_type }}">
+{% if origine %}<input type="hidden" name="origine_id" value="{{ origine.id }}">{% endif %}
+
+<div class="doc-grid">
+<div>
+  <div class="card">
+    <div class="card-header">
+      <h2>{{ dt.label }} — {{ 'modification' if doc else 'création' }}</h2>
+      {% if origine %}<span class="aide">d'après {{ DOC_TYPES[origine.type].label|lower }} {{ origine.numero }}</span>{% endif %}
+    </div>
+    <div class="card-body">
+      <div class="form-grid">
+        <div class="form-group">
+          {% if doc_type in TYPES_AUTO %}
+          <label>Numéro</label>
+          <input type="text" name="numero" value="{{ numero }}" readonly style="background:var(--card-2);color:var(--ink-3);cursor:not-allowed" title="Numéro attribué automatiquement à l'enregistrement">
+          {% else %}
+          <label>N° du document du fournisseur *</label>
+          <input type="text" name="numero" value="{{ numero }}" required maxlength="40" placeholder="Numéro figurant sur la facture reçue">
+          {% endif %}
+        </div>
+        <div class="form-group">
+          <label>Exercice</label>
+          <input type="text" name="exercice" value="{{ exercice }}" maxlength="4" pattern="\d{4}">
+        </div>
+        <div class="form-group">
+          <label>{{ tiers_label }}</label>
+          <select name="client_id" id="clientSelect" {% if doc_type != 'devis' %}required{% endif %}>
+            <option value="" data-rs="0">— Sélectionner —</option>
+            {% for c in clients %}
+            <option value="{{ c.id }}" data-rs="{{ c.rs_taux|nb }}" {% if tiers_sel == c.id %}selected{% endif %}>{{ c.raison_sociale }}</option>
+            {% endfor %}
+          </select>
+          {% if not clients %}
+          <span class="aide" style="color:var(--bad)">Aucun {{ tiers_label|lower }} enregistré —
+            <a href="{{ BASE }}/{{ tiers_label|lower }}s/new">en créer un d'abord</a></span>
+          {% endif %}
+        </div>
+        <div class="form-group">
+          <label>Date du document</label>
+          <input type="date" name="date_doc" value="{{ doc.date_doc if doc else today }}">
+        </div>
+        <div class="form-group">
+          <label>Date d'échéance</label>
+          <input type="date" name="date_echeance" value="{{ (doc.date_echeance or '') if doc else '' }}">
+          {% if payable %}<span class="aide">Laissée vide : {{ cabinet.delai_paiement }} jours après la date du document.</span>{% endif %}
+        </div>
+
+        {% if payable %}
+        <div class="form-group">
+          <label>Retenue à la source {{ '(opérée par le client)' if not achat else '(que vous opérez)' }}</label>
+          <select name="rs_taux" id="rsTaux">
+            <option value="0">Aucune</option>
+            {% for t in rs_options %}
+            <option value="{{ t }}" {% if rs_sel == t %}selected{% endif %}>{{ t|nb }} % du TTC</option>
+            {% endfor %}
+            {% if rs_sel and rs_sel not in rs_options %}<option value="{{ rs_sel|nb }}" selected>{{ rs_sel|nb }} % du TTC</option>{% endif %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Retenue de TVA</label>
+          <select name="rs_tva_taux" id="rsTvaTaux">
+            <option value="0">Aucune</option>
+            {% for t in (25, 50, 100) %}
+            <option value="{{ t }}" {% if rs_tva_sel == t %}selected{% endif %}>{{ t }} % de la TVA</option>
+            {% endfor %}
+            {% if rs_tva_sel and rs_tva_sel not in (25, 50, 100) %}<option value="{{ rs_tva_sel|nb }}" selected>{{ rs_tva_sel|nb }} % de la TVA</option>{% endif %}
+          </select>
+          <span class="aide">Cas des marchés publics et des non-résidents.</span>
+        </div>
+        {% if not doc %}
+        <div class="form-group">
+          <label>Règlement</label>
+          <select name="paiement_comptant">
+            <option value="">À régler plus tard</option>
+            {% for k, lab in MODES_REGLEMENT.items() if k not in MODES_RETENUE %}
+            <option value="{{ k }}">Payé comptant — {{ lab|lower }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        {% endif %}
+
+        {% if avec_champ_timbre %}
+        <div class="form-group" style="justify-content:flex-end">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+            <input type="checkbox" name="avec_timbre" {% if doc and doc.avec_timbre %}checked{% elif not doc and doc_type == 'facture' %}checked{% elif not doc and origine and origine.avec_timbre %}checked{% endif %} style="width:auto">
+            Timbre fiscal ({{ "%.3f"|format(cabinet.timbre) }} TND)
+          </label>
+        </div>
+        {% endif %}
+
+        <div class="form-group full">
+          <label>Notes / Objet</label>
+          <textarea name="notes" rows="2">{{ notes }}</textarea>
+        </div>
+
+        {% if achat %}
+        <div class="form-group full">
+          <label>Pièces jointes — {{ 'facture du fournisseur numérisée' if doc_type == 'achat' else 'document numérisé' }}</label>
+          <input type="file" name="pieces" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,application/pdf,image/*">
+          <span class="aide">PDF ou image, 10 Mo au maximum par fichier.{% if doc %} Les fichiers choisis s'ajoutent à ceux déjà joints.{% endif %}</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2>Lignes</h2>
+      {% if catalogue %}<span class="aide">Tapez les premières lettres d'un article du catalogue : le prix et la TVA se remplissent.</span>
+      {% else %}<a class="aide" href="{{ BASE }}/articles">Créer un catalogue d'articles pour saisir plus vite</a>{% endif %}
+    </div>
+    <div class="card-body" style="padding:12px">
+      <datalist id="catalogue">
+        {% for a in catalogue %}<option value="{{ a.d }}">{{ (a.r ~ ' — ') if a.r }}{{ "%.3f"|format(a.pu) }} TND · TVA {{ a.tva|nb }} %</option>{% endfor %}
+      </datalist>
+
+      <div style="overflow-x:auto">
+        <table class="lignes-table" id="lignesTable">
+          <thead>
+            <tr>
+              <th style="width:40%">Description</th>
+              <th style="width:8%">Qté</th>
+              <th style="width:12%">Prix HT</th>
+              <th style="width:8%">Remise %</th>
+              <th style="width:8%">TVA %</th>
+              <th style="width:12%">Total HT</th>
+              <th style="width:12%">Total TTC</th>
+              <th style="width:5%"></th>
+            </tr>
+          </thead>
+          <tbody id="lignesBody">
+            {% set existing = lignes if lignes else [] %}
+            {% for i in range(existing|length if existing else 1) %}
+            {% set l = existing[i] if existing else {} %}
+            <tr class="ligne-row" data-idx="{{ i }}">
+              <td><input type="text" name="desc_{{ i }}" list="catalogue" autocomplete="off" value="{{ l.description if l else '' }}" placeholder="Désignation de l'article ou de la prestation"></td>
+              <td><input type="number" name="qte_{{ i }}" value="{{ l.quantite|nb if l else 1 }}" min="0" step="0.001"></td>
+              <td><input type="number" name="pu_{{ i }}" value="{{ '%.3f'|format(l.prix_unitaire) if l else 0 }}" min="0" step="0.001"></td>
+              <td><input type="number" name="remise_{{ i }}" value="{{ l.remise|nb if l else 0 }}" min="0" max="100" step="0.01"></td>
+              <td>
+                <select name="tva_{{ i }}">
+                  {% for t in TVA_OPTIONS %}
+                  <option value="{{ t }}" {% if l and l.tva==t %}selected{% elif not l and t==19 %}selected{% endif %}>{{ t }}%</option>
+                  {% endfor %}
+                  {% if l and l.tva not in TVA_OPTIONS %}<option value="{{ l.tva|nb }}" selected>{{ l.tva|nb }}%</option>{% endif %}
+                </select>
+              </td>
+              <td><input type="text" id="ht_{{ i }}" readonly tabindex="-1" style="background:var(--card-2);font-weight:600" value="0.000"></td>
+              <td><input type="text" id="ttc_{{ i }}" readonly tabindex="-1" style="background:var(--card-2);font-weight:600" value="0.000"></td>
+              <td><button type="button" class="btn-del-ligne" onclick="delLigne(this)" title="Retirer la ligne" aria-label="Retirer la ligne">{{ ico('fermer') }}</button></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div style="margin-top:10px">
+        <button type="button" class="btn-add-ligne" onclick="addLigne()">{{ ico('plus') }} Ajouter une ligne</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div>
+  <div class="card" style="position:sticky;top:16px">
+    <div class="card-header"><h2>Totaux</h2></div>
+    <div class="card-body">
+      <div class="total-box">
+        <div class="total-row"><span>Total HT</span><span id="tot-ht">0.000</span></div>
+        <div class="total-row"><span>TVA</span><span id="tot-tva">0.000</span></div>
+        <div class="total-row"><span>Total TTC</span><span id="tot-ttc">0.000</span></div>
+        <div class="total-row" id="timbre-row" style="display:none"><span>Timbre fiscal</span><span id="tot-timbre">0.000</span></div>
+        <div class="total-row net"><span>Net à payer</span><span id="tot-net">0.000 TND</span></div>
+        <div class="total-row retenue" id="rs-row" style="display:none"><span>Retenue à la source</span><span id="tot-rs">0.000</span></div>
+        <div class="total-row retenue" id="rs-tva-row" style="display:none"><span>Retenue de TVA</span><span id="tot-rs-tva">0.000</span></div>
+        <div class="total-row retenue" id="apres-row" style="display:none;border-bottom:0;font-weight:700;color:var(--ink)"><span>{{ 'À verser' if achat else 'À encaisser' }} après retenue</span><span id="tot-apres">0.000</span></div>
+      </div>
+      <div style="margin-top:16px;display:flex;flex-direction:column;gap:8px">
+        <button type="submit" class="btn btn-success" style="width:100%">Enregistrer</button>
+        <a href="{{ BASE }}/documents{% if doc %}/{{ doc.id }}{% elif origine %}/{{ origine.id }}{% else %}?type={{ doc_type }}{% endif %}" class="btn btn-secondary" style="width:100%">Annuler</a>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</form>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+const TIMBRE = {{ cabinet.timbre or 0 }};
+const TVA_OPTIONS = {{ TVA_OPTIONS|tojson }};
+const CATALOGUE = {{ catalogue|tojson }};
+const RS_BASE_TIMBRE = {{ 'true' if cabinet.rs_base_timbre else 'false' }};
+const NOUVEAU = {{ 'false' if doc else 'true' }};
+let lineCount = {{ lignes|length if lignes else 1 }};
+const $ = (sel, racine) => (racine || document).querySelector(sel);
+const champ = (nom) => $(`#docForm [name="${nom}"]`);
+
+// Arrondi au millime, identique au calcul fait par le serveur (ligne par ligne)
+function r3(x) { return Math.round(parseFloat((x * 1000).toPrecision(12))) / 1000; }
+function nombre(nom) { return parseFloat(champ(nom)?.value) || 0; }
+
+function calcLine(idx) {
+  const ht = r3(nombre(`qte_${idx}`) * nombre(`pu_${idx}`) * (1 - nombre(`remise_${idx}`) / 100));
+  const ttc = ht + r3(ht * nombre(`tva_${idx}`) / 100);
+  const htEl = document.getElementById(`ht_${idx}`), ttcEl = document.getElementById(`ttc_${idx}`);
+  if (htEl) htEl.value = ht.toFixed(3);
+  if (ttcEl) ttcEl.value = ttc.toFixed(3);
+  calcTotals();
+}
+
+function calcTotals() {
+  let totHT = 0, totTVA = 0;
+  document.querySelectorAll('.ligne-row').forEach(row => {
+    const idx = row.dataset.idx;
+    const ht = r3(nombre(`qte_${idx}`) * nombre(`pu_${idx}`) * (1 - nombre(`remise_${idx}`) / 100));
+    totHT += ht;
+    totTVA += r3(ht * nombre(`tva_${idx}`) / 100);
+  });
+  const totTTC = totHT + totTVA;
+  const timbre = champ('avec_timbre')?.checked ? TIMBRE : 0;
+  const net = totTTC + timbre;
+  const rs = r3((totTTC + (RS_BASE_TIMBRE ? timbre : 0)) * nombre('rs_taux') / 100);
+  const rsTva = r3(totTVA * nombre('rs_tva_taux') / 100);
+  const ecrire = (id, v) => { document.getElementById(id).textContent = v; };
+  const voir = (id, oui) => { document.getElementById(id).style.display = oui ? 'flex' : 'none'; };
+  ecrire('tot-ht', totHT.toFixed(3));
+  ecrire('tot-tva', totTVA.toFixed(3));
+  ecrire('tot-ttc', totTTC.toFixed(3));
+  ecrire('tot-timbre', timbre.toFixed(3));
+  ecrire('tot-net', net.toFixed(3) + ' TND');
+  ecrire('tot-rs', '− ' + rs.toFixed(3));
+  ecrire('tot-rs-tva', '− ' + rsTva.toFixed(3));
+  ecrire('tot-apres', (net - rs - rsTva).toFixed(3) + ' TND');
+  voir('timbre-row', timbre > 0);
+  voir('rs-row', rs > 0);
+  voir('rs-tva-row', rsTva > 0);
+  voir('apres-row', rs > 0 || rsTva > 0);
+}
+
+// Catalogue : une désignation connue remplit le prix et le taux de TVA
+function appliquerArticle(idx) {
+  const desc = champ(`desc_${idx}`), pu = champ(`pu_${idx}`), tva = champ(`tva_${idx}`);
+  const saisi = desc.value.trim().toLowerCase();
+  const a = CATALOGUE.find(x => x.d.toLowerCase() === saisi);
+  if (!a) return;
+  if (!(parseFloat(pu.value) > 0) || pu.dataset.auto === '1') {
+    pu.value = Number(a.pu).toFixed(3);
+    pu.dataset.auto = '1';
+  }
+  const v = String(a.tva);
+  if (![...tva.options].some(o => parseFloat(o.value) === parseFloat(v))) tva.add(new Option(v + '%', v));
+  tva.value = [...tva.options].find(o => parseFloat(o.value) === parseFloat(v)).value;
+  calcLine(idx);
+}
+
+function brancher(row) {
+  const idx = row.dataset.idx;
+  row.querySelectorAll('input[type="number"], select').forEach(el => el.addEventListener('input', () => calcLine(idx)));
+  champ(`pu_${idx}`).addEventListener('input', e => { if (e.isTrusted) e.target.dataset.auto = ''; });
+  const desc = champ(`desc_${idx}`);
+  desc.addEventListener('change', () => appliquerArticle(idx));
+  desc.addEventListener('input', () => { if (CATALOGUE.some(x => x.d === desc.value)) appliquerArticle(idx); });
+}
+
+function addLigne() {
+  const idx = lineCount++;
+  const row = document.createElement('tr');
+  row.className = 'ligne-row';
+  row.dataset.idx = idx;
+  row.innerHTML = `
+    <td><input type="text" name="desc_${idx}" list="catalogue" autocomplete="off" placeholder="Désignation de l'article ou de la prestation"></td>
+    <td><input type="number" name="qte_${idx}" value="1" min="0" step="0.001"></td>
+    <td><input type="number" name="pu_${idx}" value="0" min="0" step="0.001"></td>
+    <td><input type="number" name="remise_${idx}" value="0" min="0" max="100" step="0.01"></td>
+    <td><select name="tva_${idx}">${TVA_OPTIONS.map(t => `<option value="${t}"${t === 19 ? ' selected' : ''}>${t}%</option>`).join('')}</select></td>
+    <td><input type="text" id="ht_${idx}" readonly tabindex="-1" style="background:var(--card-2);font-weight:600" value="0.000"></td>
+    <td><input type="text" id="ttc_${idx}" readonly tabindex="-1" style="background:var(--card-2);font-weight:600" value="0.000"></td>
+    <td><button type="button" class="btn-del-ligne" onclick="delLigne(this)" title="Retirer la ligne" aria-label="Retirer la ligne">{{ ico('fermer') }}</button></td>`;
+  document.getElementById('lignesBody').appendChild(row);
+  brancher(row);
+  row.querySelector('input[type="text"]').focus();
+}
+
+function delLigne(btn) {
+  if (document.querySelectorAll('.ligne-row').length > 1) {
+    btn.closest('.ligne-row').remove();
+    calcTotals();
+  }
+}
+
+document.querySelectorAll('.ligne-row').forEach(row => { brancher(row); calcLine(row.dataset.idx); });
+['avec_timbre', 'rs_taux', 'rs_tva_taux'].forEach(n => champ(n)?.addEventListener('change', calcTotals));
+
+// Nouveau document : le taux de retenue habituel du tiers est proposé
+const selTiers = document.getElementById('clientSelect'), selRs = document.getElementById('rsTaux');
+if (NOUVEAU && selTiers && selRs) {
+  selTiers.addEventListener('change', () => {
+    const t = selTiers.selectedOptions[0]?.dataset.rs || '0';
+    if (![...selRs.options].some(o => parseFloat(o.value) === parseFloat(t))) selRs.add(new Option(t + ' % du TTC', t));
+    selRs.value = [...selRs.options].find(o => parseFloat(o.value) === parseFloat(t)).value;
+    calcTotals();
+  });
+}
+
+calcTotals();
+</script>
+{% endblock %}

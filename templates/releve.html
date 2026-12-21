@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Relevé — {{ tiers.raison_sociale }}{% endblock %}
+{% block content %}
+<div class="print-seul" style="margin-bottom:14px">
+  <h2>{{ cabinet.raison_sociale }}</h2>
+  <div>{{ cabinet.adresse }} · MF : {{ cabinet.matricule_fiscal }}</div>
+  <h2 style="margin-top:10px">Relevé de compte — {{ tiers.raison_sociale }}</h2>
+  <div>MF : {{ tiers.matricule_fiscal or '—' }} · Période du {{ du|date_fr }} au {{ au|date_fr }}</div>
+</div>
+<div class="entete-page no-print">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <a href="{{ BASE }}/{{ kind }}" class="btn btn-secondary btn-sm">← {{ tt.pluriel }}</a>
+    <h2>Relevé de compte — {{ tiers.raison_sociale }}</h2>
+  </div>
+  <div class="actions">
+    <a href="{{ BASE }}/{{ kind }}/{{ tiers.id }}/releve?du={{ du }}&au={{ au }}&format=xlsx" class="btn btn-secondary">{{ ico('telecharger') }} Excel</a>
+    <a href="{{ BASE }}/{{ kind }}/{{ tiers.id }}/releve?du={{ du }}&au={{ au }}&format=csv" class="btn btn-secondary">CSV</a>
+    <button onclick="window.print()" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</button>
+  </div>
+</div>
+
+<div class="card no-print">
+  <form method="GET" class="periode">
+    <div><label>Du</label><input type="date" name="du" value="{{ du }}" required></div>
+    <div><label>Au</label><input type="date" name="au" value="{{ au }}" required></div>
+    <button type="submit" class="btn btn-primary">Afficher la période</button>
+  </form>
+</div>
+
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Date</th><th>Libellé</th><th>Référence</th>
+        <th class="num">{{ 'Facturé' if kind == 'clients' else 'Facturé par lui' }}</th>
+        <th class="num">Réglé / avoir</th><th class="num">Solde</th></tr></thead>
+      <tbody>
+        <tr style="font-style:italic"><td>{{ du|date_fr }}</td><td>Solde antérieur</td><td></td><td></td><td></td><td class="num">{{ ouverture|tnd }}</td></tr>
+        {% for l in lignes %}
+        <tr>
+          <td>{{ l.jour|date_fr }}</td>
+          <td><a href="{{ BASE }}/documents/{{ l.doc_id }}" style="color:inherit">{{ l.libelle }}</a></td>
+          <td class="muted">{{ l.reference }}</td>
+          <td class="num">{{ l.debit|tnd if l.debit else '' }}</td>
+          <td class="num">{{ l.credit|tnd if l.credit else '' }}</td>
+          <td class="num" style="font-weight:600">{{ l.solde|tnd }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">Aucun mouvement sur la période</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><td colspan="3">Total de la période</td><td class="num">{{ debit|tnd }}</td><td class="num">{{ credit|tnd }}</td><td class="num"></td></tr>
+        <tr><td colspan="5">{{ 'Solde dû par le client' if kind == 'clients' else 'Solde que nous devons' }} au {{ au|date_fr }}</td><td class="num" style="font-size:15px">{{ solde|tnd }} TND</td></tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+<p class="muted" style="font-size:12px">Les documents annulés sont exclus. Une retenue à la source constatée compte comme un règlement.</p>
+{% endblock %}

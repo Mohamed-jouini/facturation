@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Accueil{% endblock %} — {{ APP_NAME }}</title>
+  <link rel="icon" type="image/png" href="{{ BASE }}/static/favicon.png">
+  <link rel="apple-touch-icon" href="{{ BASE }}/static/icone-192.png">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* Palette : olive profond, or doux, crème */
+      --olive: #3A4030; --olive-2: #4A5140; --olive-3: #2C3125;
+      --gold: #B8935A; --gold-2: #9C7A45; --gold-soft: #EFE4CF;
+      --bg: #F2EDE3; --card: #FBF8F2; --card-2: #F6F1E7;
+      --line: #E4DCCC; --ink: #2B2A24; --ink-2: #6F6A5E; --ink-3: #9A9486;
+      --ok: #5E7A4A; --warn: #B8935A; --bad: #A6533F;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+      --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      /* Anciens noms utilisés par les pages : redirigés vers la nouvelle palette */
+      --blue-1: var(--olive-2); --blue-2: var(--olive); --blue-3: var(--olive-3);
+      --blue-light: var(--gold-soft); --blue-lighter: var(--card-2);
+      --green: var(--ok); --orange: var(--warn); --red: var(--bad);
+      --text: var(--ink); --text-2: var(--ink-2); --border: var(--line);
+      --white: var(--card); --shadow: 0 1px 2px rgba(58,64,48,.05), 0 8px 24px rgba(58,64,48,.06); --radius: 12px;
+    }
+    html { height: 100%; }
+    body { font-family: var(--sans); font-size: 13.5px; background: var(--bg); color: var(--ink); min-height: 100%; }
+    a { color: var(--gold-2); }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; }
+
+    /* ── Structure : barre latérale + contenu ── */
+    .app { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100vh; }
+    /* Icônes au trait (icones.py) : elles prennent la couleur et la taille du texte voisin */
+    .ic { width: 1.2em; height: 1.2em; flex: none; vertical-align: -.22em; }
+    .btn .ic { width: 15px; height: 15px; }
+    .btn-sm .ic { width: 14px; height: 14px; }
+    .content h2 .ic, .content h3 .ic { color: var(--gold-2); margin-right: 4px; }
+    .card-header h2 .ic { margin-right: 3px; }
+
+    .side { background: linear-gradient(180deg, #3E4534 0%, #343A2B 100%); color: #E9E4D6; display: flex; flex-direction: column;
+            padding: 18px 12px 14px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+            scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
+    .side::-webkit-scrollbar { width: 6px; }
+    .side::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 3px; }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 2px 8px 14px; text-decoration: none; color: #F6F1E4; }
+    .brand .logo { height: 40px; width: auto; flex: none; display: block; }      /* logo du logiciel : static/logo-clair.png */
+    .brand b { display: block; font-family: var(--serif); font-weight: 500; font-size: 19px; line-height: 1.15; letter-spacing: .01em; }
+    .brand small { display: block; font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: #B9B39F; margin-top: 3px; }
+    .side nav { display: flex; flex-direction: column; gap: 1px; }
+    .side .grp { font-size: 9.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #9A9C86; padding: 13px 12px 5px; }
+    .nav-link { display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 8px; color: #D8D3C4;
+                text-decoration: none; font-size: 13px; line-height: 1.25; transition: background .12s, color .12s; }
+    .nav-link .ic { width: 17px; height: 17px; color: #A9AC96; transition: color .12s; }
+    .nav-link:hover { background: rgba(255,255,255,.07); color: #fff; }
+    .nav-link:hover .ic { color: #E9DCC0; }
+    .nav-link.active { background: var(--gold); color: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .nav-link.active .ic { color: #fff; }
+    .nav-link:focus-visible { outline: 2px solid #E9DCC0; outline-offset: 1px; }
+    .side .bottom { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 1px; }
+    .side .bottom::before { content: ""; height: 1px; background: rgba(255,255,255,.1); margin: 0 4px 10px; }
+    .side .bottom form { display: contents; }
+    .side button.nav-link { background: none; border: 0; font: inherit; cursor: pointer; text-align: left; width: 100%; }
+    .profil { display: flex; align-items: center; gap: 10px; padding: 2px 10px 10px; min-width: 0; }
+    .profil .pastille { width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,.1); color: #F0E6D0; display: grid;
+                        place-items: center; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; flex: none; }
+    .profil .qui { min-width: 0; }
+    .profil b, .profil small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .profil b { font-size: 12.5px; font-weight: 600; color: #F2EDE0; }
+    .profil small { font-size: 10.5px; color: #B0AB98; margin-top: 1px; }
+
+    .main { min-width: 0; }
+    .flash-zone { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+    .flash { padding: 10px 16px; border-radius: 10px; margin: 14px 0 0; font-size: 13px; font-weight: 600; border: 1px solid; }
+    .flash.success { background: #EAF0E2; color: #3F5731; border-color: #CFDCC1; }
+    .flash.warning { background: #F6EBD3; color: #7A5A1E; border-color: #E8D5AB; }
+    .flash.error   { background: #F5E1DA; color: #7E3323; border-color: #E6C3B8; }
+    .content { max-width: 1280px; margin: 0 auto; padding: 24px 28px 40px; }
+    .content h2[style] { font-size: 24px !important; color: var(--ink) !important; }
+
+    /* ── Cartes ── */
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; margin-bottom: 16px; }
+    .card-header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .card-header h2 { font-family: var(--sans); font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+    .card-body { padding: 20px; }
+
+    /* ── Boutons ── */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+           cursor: pointer; border: 1px solid transparent; text-decoration: none; transition: background .12s, border-color .12s, color .12s; font-family: inherit; line-height: 1.3; }
+    .btn-primary { background: var(--olive); color: #fff; }
+    .btn-primary:hover { background: var(--olive-3); }
+    .btn-success { background: var(--gold); color: #fff; }
+    .btn-success:hover { background: var(--gold-2); }
+    .btn-warning { background: var(--card); color: var(--gold-2); border-color: var(--gold); }
+    .btn-warning:hover { background: var(--gold-soft); }
+    .btn-secondary, .btn-info { background: var(--card); color: var(--ink); border-color: var(--line); }
+    .btn-secondary:hover, .btn-info:hover { background: var(--card-2); border-color: #CFC5B0; }
+    .btn-danger { background: var(--card); color: var(--bad); border-color: #E6C3B8; }
+    .btn-danger:hover { background: #F5E1DA; }
+    .btn-sm { padding: 5px 11px; font-size: 12px; border-radius: 7px; }
+    .btn-sm[aria-label] { padding: 6px 7px; }             /* bouton réduit à une icône : carré */
+    .btn:disabled { opacity: .55; cursor: not-allowed; }  /* action indisponible : visiblement grisée */
+
+    /* ── Formulaires ── */
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .form-group { display: flex; flex-direction: column; gap: 5px; }
+    .form-group.full { grid-column: 1/-1; }
+    label { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+    input, select, textarea { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-family: inherit; font-size: 13px;
+                              background: #fff; color: var(--ink); outline: none; }
+    input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(184,147,90,.18); }
+    input[type="checkbox"], input[type="radio"] { accent-color: var(--olive); }
+    textarea { resize: vertical; min-height: 70px; }
+
+    /* ── Tableaux ── */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    thead th { padding: 11px 14px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: left;
+               white-space: nowrap; color: var(--ink-2) !important; background: var(--card-2) !important; border-bottom: 1px solid var(--line); }
+    td { padding: 11px 14px; vertical-align: middle; border-bottom: 1px solid var(--line); }
+    td:first-child strong { white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: rgba(184,147,90,.06); }
+    tfoot td { font-weight: 700; background: var(--card-2); border-top: 1px solid var(--line); border-bottom: 0; }
+    .num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .actions { white-space: nowrap; text-align: right; }
+    .empty { text-align: center; padding: 40px 20px !important; color: var(--ink-3); }
+    /* Écran moyen : colonnes plus serrées, pour éviter le défilement horizontal des tableaux */
+    @media (max-width: 1320px) {
+      table { font-size: 12.5px; }
+      td, thead th { padding-left: 9px; padding-right: 9px; }
+    }
+
+    /* ── Pastilles ── */
+    .badge { display: inline-block; white-space: nowrap; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-en_cours, .badge-brouillon { background: var(--gold-soft); color: #7A5A1E; }
+    .badge-valide { background: #E6E8DC; color: var(--olive); }
+    .badge-paye { background: #E3ECD9; color: #3F5731; }
+    .badge-annule { background: #F5E1DA; color: #7E3323; }
+    .badge-partiel { background: #E6E8DC; color: var(--olive); }
+    .badge-retard { background: #A6533F; color: #fff; }
+    .badge-emis { background: var(--card-2); color: var(--ink-2); border: 1px solid var(--line); }
+    .muted { color: var(--ink-2); }
+    .periode { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 14px 18px; }
+    .periode label { display: block; font-size: 11px; margin-bottom: 4px; }
+    .mois-liens { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .entete-page { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .entete-page h2 { font-size: 24px; }
+    .entete-page .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .print-seul { display: none; }
+    details.pop { display: inline-block; position: relative; }
+    details.pop > summary { list-style: none; cursor: pointer; }
+    details.pop > summary::-webkit-details-marker { display: none; }
+    details.pop > .boite { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; background: #fff; border: 1px solid var(--line);
+                           border-radius: 12px; box-shadow: 0 14px 36px rgba(58,64,48,.2); padding: 16px; width: 360px; max-width: 90vw; text-align: left; }
+
+    /* ── Petit écran : la barre latérale passe en haut ── */
+    @media (max-width: 860px) {
+      .app { grid-template-columns: 1fr; }
+      .side { position: static; height: auto; padding: 12px; }
+      .brand { padding-bottom: 8px; }
+      .side nav, .side .bottom { flex-direction: row; flex-wrap: wrap; }
+      .side .grp, .profil, .side .bottom::before { display: none; }
+      .side .bottom { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.1); }
+      .content { padding: 16px; } .flash-zone { padding: 0 16px; }
+      .form-grid { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .side, .flash-zone, .no-print { display: none !important; }
+      .app { display: block; } body { background: #fff; }
+      .card { box-shadow: none; break-inside: avoid; }
+      .print-seul { display: block; }
+    }
+  </style>
+  {% block extra_style %}{% endblock %}
+</head>
+<body>
+{% if current_user or pf_user %}
+{% set t = request.args.get('type', '') %}
+{% set p = request.path %}
+{# Une ligne du menu : adresse, icône (icones.py), libellé, et « vrai » si c'est la page affichée #}
+{% macro lien(url, icone, texte, actif) -%}
+  <a href="{{ BASE }}{{ url }}" class="nav-link{% if actif %} active{% endif %}"{% if actif %} aria-current="page"{% endif %}>{{ ico(icone) }}<span>{{ texte }}</span></a>
+{%- endmacro %}
+{# Qui est connecté : initiales, nom, et la société (ou la plateforme) #}
+{% macro profil(nom, detail, info='') -%}
+  <div class="profil"{% if info %} title="{{ info }}"{% endif %}>
+    <span class="pastille">{{ nom.split()[:2]|map('first')|join|upper }}</span>
+    <span class="qui"><b>{{ nom }}</b><small>{{ detail }}</small></span>
+  </div>
+{%- endmacro %}
+<div class="app">
+  {% if pf_user %}
+  {# Console de la plateforme : gestion des sociétés, sans accès à leurs factures #}
+  <aside class="side">
+    <a class="brand" href="{{ BASE }}/plateforme">
+      <img class="logo" src="{{ BASE }}/static/logo-clair.png" alt="" width="29" height="40">
+      <span><b>{{ APP_NAME }}</b><small>Plateforme</small></span>
+    </a>
+    <nav aria-label="Menu de la plateforme">
+      {{ lien('/plateforme', 'societes', 'Sociétés', p == '/plateforme' or p.startswith('/plateforme/societes')) }}
+      {{ lien('/plateforme/operateurs', 'cle', 'Opérateurs', p.startswith('/plateforme/operateurs')) }}
+      {{ lien('/plateforme/journal', 'journal', 'Journal', p.startswith('/plateforme/journal')) }}
+    </nav>
+    <div class="bottom">
+      {{ profil(pf_user.nom or pf_user.username, 'Plateforme') }}
+      {{ lien('/plateforme/compte', 'compte', 'Mon compte', p.startswith('/plateforme/compte')) }}
+      <form method="POST" action="{{ BASE }}/plateforme/logout">
+        <button type="submit" class="nav-link">{{ ico('deconnexion') }}<span>Déconnexion</span></button>
+      </form>
+    </div>
+  </aside>
+  {% else %}
+  <aside class="side">
+    <a class="brand" href="{{ BASE }}/">
+      <img class="logo" src="{{ BASE }}/static/logo-clair.png" alt="" width="29" height="40">
+      <span><b>{{ APP_NAME }}</b><small>Achats · Ventes · TVA</small></span>
+    </a>
+    <nav aria-label="Menu principal">
+      {{ lien('/', 'accueil', 'Tableau de bord', p == '/') }}
+      <div class="grp">Ventes</div>
+      {{ lien('/documents?type=devis', 'devis', 'Devis', t == 'devis') }}
+      {{ lien('/documents?type=commande', 'commande', 'Commandes', t == 'commande') }}
+      {{ lien('/documents?type=livraison', 'livraison', 'Bons de livraison', t == 'livraison') }}
+      {{ lien('/documents?type=facture', 'facture', 'Factures', t == 'facture') }}
+      {{ lien('/documents?type=avoir', 'avoir', 'Avoirs', t == 'avoir') }}
+      {{ lien('/clients', 'clients', 'Clients', p.startswith('/clients')) }}
+      <div class="grp">Achats</div>
+      {{ lien('/documents?type=commande_achat', 'commande_achat', 'Bons de commande', t == 'commande_achat') }}
+      {{ lien('/documents?type=achat', 'achat', "Factures d'achat", t in ('achat', 'avoir_achat')) }}
+      {{ lien('/fournisseurs', 'fournisseurs', 'Fournisseurs', p.startswith('/fournisseurs')) }}
+      <div class="grp">Suivi</div>
+      {{ lien('/echeancier', 'echeancier', 'Échéancier', p.startswith('/echeancier')) }}
+      {{ lien('/articles', 'articles', 'Articles', p.startswith('/articles')) }}
+      <div class="grp">Déclarations</div>
+      {{ lien('/tva', 'tva', 'TVA', p.startswith('/tva')) }}
+      {{ lien('/retenues', 'retenues', 'Retenues à la source', p.startswith('/retenues')) }}
+      {{ lien('/exports', 'exports', 'Exports', p.startswith('/exports')) }}
+    </nav>
+    <div class="bottom">
+      {{ profil(user.nom or current_user,
+                ((espace.nom or espace.code) if espace else '') ~ (' · lecture seule' if lecture_seule else ''),
+                ('Code société : ' ~ espace.code) if espace else '') }}
+      {% if is_admin %}
+      {{ lien('/exercices', 'exercices', 'Exercices', p.startswith('/exercices')) }}
+      {{ lien('/parametres', 'parametres', 'Paramètres', p.startswith('/parametres')) }}
+      {{ lien('/utilisateurs', 'utilisateurs', 'Utilisateurs', p.startswith('/utilisateurs')) }}
+      {{ lien('/journal', 'journal', 'Journal', p.startswith('/journal')) }}
+      {% endif %}
+      {{ lien('/compte', 'compte', 'Mon compte', p.startswith('/compte')) }}
+      <form method="POST" action="{{ BASE }}/logout">
+        <button type="submit" class="nav-link">{{ ico('deconnexion') }}<span>Déconnexion</span></button>
+      </form>
+    </div>
+  </aside>
+  {% endif %}
+  <main class="main">
+{% endif %}
+    <div class="flash-zone">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for cat, msg in messages %}
+          <div class="flash {{ cat }}">{{ msg }}</div>
+        {% endfor %}
+      {% endwith %}
+    </div>
+    <div class="content">{% block content %}{% endblock %}</div>
+{% if current_user or pf_user %}
+  </main>
+</div>
+{% endif %}
+{% block extra_script %}{% endblock %}
+</body>
+</html>

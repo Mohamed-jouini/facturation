@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% set vente = sens == 'vente' %}
+{% block title %}Échéancier{% endblock %}
+{% block extra_style %}
+<style>
+  .tranches { display:grid; grid-template-columns:repeat(5, 1fr); gap:12px; margin-bottom:16px; }
+  .tr { background:var(--card); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); padding:14px 16px; }
+  .tr .lbl { font-size:10.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-2); }
+  .tr .val { font-family:var(--serif); font-size:20px; margin-top:6px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .tr.plus .val, .tr.j90 .val { color:var(--bad); }
+  .jours { font-weight:700; }
+  .jours.retard { color:var(--bad); }
+  .deux { display:grid; grid-template-columns:minmax(0,1fr); gap:0; align-items:start; }
+  td.doc, td.jour { white-space:nowrap; }
+  @media(min-width:1650px){ .deux { grid-template-columns:minmax(0,2.4fr) minmax(0,1fr); gap:16px; } }
+  @media(max-width:1100px){ .tranches { grid-template-columns:repeat(2, 1fr); } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="print-seul"><h2>{{ cabinet.raison_sociale }} — Échéancier {{ 'clients' if vente else 'fournisseurs' }} au {{ aujourdhui|date_fr }}</h2></div>
+<div class="entete-page no-print">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <h2>Échéancier</h2>
+    <a href="{{ BASE }}/echeancier" class="btn btn-sm {{ 'btn-primary' if vente else 'btn-secondary' }}">À encaisser (clients)</a>
+    <a href="{{ BASE }}/echeancier?sens=achat" class="btn btn-sm {{ 'btn-secondary' if vente else 'btn-primary' }}">À payer (fournisseurs)</a>
+  </div>
+  <div class="actions">
+    {% if vente and is_admin %}
+    <form method="POST" action="{{ BASE }}/relances/executer" onsubmit="return confirm('Envoyer maintenant les relances aux clients en retard, selon les règles des paramètres ?')">
+      <button type="submit" class="btn btn-warning" {% if not cabinet.relance_active %}disabled title="Les relances automatiques sont désactivées dans Paramètres → E-mail"{% endif %}>{{ ico('envoyer') }} Lancer les relances</button>
+    </form>
+    {% endif %}
+    <a href="{{ BASE }}/exports/echeancier.xlsx" class="btn btn-secondary">{{ ico('telecharger') }} Excel</a>
+    <button onclick="window.print()" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</button>
+  </div>
+</div>
+
+<div class="tranches">
+  {% for k, lab in tranches %}
+  <div class="tr {{ k }}"><div class="lbl">{{ lab }}</div><div class="val">{{ totaux[k]|tnd }}</div></div>
+  {% endfor %}
+</div>
+
+<div class="deux">
+  <div class="card">
+    <div class="card-header">
+      <h2>{{ 'Factures clients non soldées' if vente else 'Factures fournisseurs à payer' }}</h2>
+      <span style="font-size:13px"><strong>{{ total|tnd }} TND</strong> <span class="muted">dont {{ en_retard|tnd }} en retard</span></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>{{ 'Client' if vente else 'Fournisseur' }}</th><th>Document</th><th>Date</th><th>Échéance</th>
+          <th class="num">Retard</th><th class="num">Montant</th><th class="num">Réglé</th><th class="num">Reste dû</th></tr></thead>
+        <tbody>
+          {% for d in docs %}
+          <tr>
+            <td>{{ d.client_nom or '—' }}</td>
+            <td class="doc"><a href="{{ BASE }}/documents/{{ d.id }}#reglements">{{ d.numero }}</a></td>
+            <td class="jour">{{ d.date_doc|date_fr }}</td>
+            <td class="jour">{{ d.echeance_eff|date_fr }}</td>
+            <td class="num"><span class="jours {{ 'retard' if d.jours > 0 }}">{{ (d.jours ~ ' j') if d.jours > 0 else '—' }}</span></td>
+            <td class="num">{{ d.total_net|tnd }}</td>
+            <td class="num">{{ d.regle|tnd }}</td>
+            <td class="num" style="font-weight:700">{{ d.reste|tnd }}{% if d.rs_restante or d.rs_tva_restante %}<div class="muted" style="font-weight:400;font-size:11px" title="Retenue à la source attendue">dont retenue {{ (d.rs_restante + d.rs_tva_restante)|tnd }}</div>{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="empty">{{ 'Aucune facture client en attente de règlement.' if vente else 'Aucune facture fournisseur à payer.' }}</td></tr>
+          {% endfor %}
+        </tbody>
+        {% if docs %}<tfoot><tr><td colspan="7">Total</td><td class="num">{{ total|tnd }}</td></tr></tfoot>{% endif %}
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h2>Par {{ 'client' if vente else 'fournisseur' }}</h2></div>
+    <table>
+      <thead><tr><th>Nom</th><th class="num">Reste dû</th><th class="num">En retard</th></tr></thead>
+      <tbody>
+        {% for t in par_tiers %}
+        <tr>
+          <td>{% if t.id %}<a href="{{ BASE }}/{{ 'clients' if vente else 'fournisseurs' }}/{{ t.id }}/releve">{{ t.nom }}</a>{% else %}{{ t.nom }}{% endif %} <span class="muted">({{ t.nb }})</span></td>
+          <td class="num">{{ t.reste|tnd }}</td>
+          <td class="num" style="{{ 'color:var(--bad);font-weight:700' if t.retard > 0.0005 }}">{{ t.retard|tnd if t.retard > 0.0005 else '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="empty">—</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="muted" style="font-size:12px">L'échéance est celle saisie sur la facture, sinon la date de la facture + {{ cabinet.delai_paiement }} jours (Paramètres). Les avoirs créés à partir d'une facture sont déjà déduits de son reste dû.</p>
+{% endblock %}

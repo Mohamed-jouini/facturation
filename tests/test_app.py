@@ -1,0 +1,277 @@
+"""Parcours de base : connexion, paramètres, tiers, factures, avoirs, achats, TVA, verrouillage."""
+import io
+import re
+import sys
+from datetime import date
+
+from outils import MDP, MDP_INITIAL, ORIGINE, Banc, connexion, doc_id, post
+
+b = Banc()
+A, check = b.A, b.check
+from montant_lettres import montant_en_lettres as mel  # noqa: E402
+
+ARABE = re.compile('[\u0600-\u06FF]')
+
+A.init_db()          # 2e appel : doit être idempotent
+c = A.app.test_client()
+
+# ── Sécurité de base ──
+r = c.get('/')
+check('non connecté -> redirection login', r.status_code == 302 and '/login' in r.headers['Location'])
+check('api non connecté -> 401', c.get('/api/clients').status_code == 401)
+check('POST sans Origin -> 403', c.post('/login', data={'societe': 'test', 'username': 'admin', 'password': MDP_INITIAL}).status_code == 403)
+check('POST origine étrangère -> 403', c.post('/login', data={}, headers={'Origin': 'http://evil.example'}).status_code == 403)
+r = connexion(c, 'admin', 'faux')
+check('mauvais mot de passe refusé', r.status_code == 200 and 'incorrect' in r.text)
+r = post(c, '/login', {'username': 'admin', 'password': MDP_INITIAL})
+check('connexion sans code société refusée', r.status_code == 200 and 'incorrect' in r.text)
+r = connexion(c, 'admin', MDP_INITIAL, code='ailleurs')
+check('code société inconnu refusé, même message', r.status_code == 200 and 'Code société, identifiant ou mot de passe incorrect' in r.text)
+r = connexion(c, 'admin', MDP_INITIAL, code='TEST', next='//evil.example')
+check('login OK (code en majuscules accepté) + next externe neutralisé', r.status_code == 302 and r.headers['Location'] == '/', r.headers.get('Location'))
+check('code société retenu pour la prochaine connexion', 'facturna_societe=test' in r.headers.get('Set-Cookie', '') and 'value="test"' in c.get('/login').text)
+check('1re connexion : changement de mot de passe imposé', c.get('/').headers.get('Location') == '/compte')
+r = post(c, '/compte/mot-de-passe', {'actuel': MDP_INITIAL, 'nouveau': MDP, 'confirmation': MDP})
+check('mot de passe initial remplacé', r.headers.get('Location') == '/' and c.get('/').status_code == 200)
+check('healthz', c.get('/healthz').status_code == 200)
+
+# ── Paramètres ──
+post(c, '/parametres', {'raison_sociale': 'D-Technology', 'matricule_fiscal': '1234567A/A/M/000',
+                        'timbre': '1.000', 'tva_rates': '0, 7,13,19', 'exercice_courant': '2026',
+                        'prefix_facture': 'FA', 'prefix_devis': 'DEV', 'prefix_avoir': 'AV',
+                        'num_format': '{prefix.__class__}'})
+soc = b.one("SELECT * FROM societe")
+check('paramètres enregistrés (TVA + exercice)', soc['tva_rates'] == '0,7,13,19' and soc['exercice_courant'] == '2026', soc)
+check('format de numéro non listé rejeté', soc['num_format'] == '{prefix}-{year}-{num:04d}', soc['num_format'])
+check('nouveaux préfixes par défaut', (soc['prefix_commande'], soc['prefix_livraison'], soc['prefix_commande_achat']) == ('BC', 'BL', 'BCF'))
+
+# ── Exercice ──
+post(c, '/exercices/new', {'annee': '2026', 'libelle': "L'exercice 2026", 'debut_num': '87', 'actif': 'on'})
+check('exercice créé', b.one("SELECT debut_num, actif FROM exercices WHERE annee='2026'") == {'debut_num': 87, 'actif': True})
+r = c.get('/exercices'); check('page exercices', r.status_code == 200 and 'openEdit(' in r.text, r.status_code)
+eid = b.one("SELECT id FROM exercices")['id']
+post(c, f'/exercices/{eid}/edit', {'libelle': 'Ex 2026', 'debut_num': '87', 'date_debut': '', 'date_fin': ''})
+check('exercice modifié (dates vides)', b.one("SELECT libelle, date_debut FROM exercices") == {'libelle': 'Ex 2026', 'date_debut': None})
+
+# ── Tiers ──
+post(c, '/clients/new', {'raison_sociale': "Client O'Test <b>", 'matricule_fiscal': '111'})
+post(c, '/fournisseurs/new', {'raison_sociale': 'Fournisseur SA', 'matricule_fiscal': '222'})
+c.get('/')                                   # affiche les messages en attente
+cid = b.one("SELECT id FROM tiers WHERE type='client'")['id']
+fid = b.one("SELECT id FROM tiers WHERE type='fournisseur'")['id']
+check('client + fournisseur créés', cid and fid)
+r = c.get('/clients'); check('liste clients (échappement HTML)', r.status_code == 200 and '&lt;b&gt;' in r.text and 'Fournisseur SA' not in r.text)
+r = c.get('/fournisseurs'); check('liste fournisseurs', r.status_code == 200 and 'Fournisseur SA' in r.text)
+check('form édition tiers', c.get(f'/clients/{cid}/edit').status_code == 200)
+check('client via /fournisseurs -> 404', c.get(f'/fournisseurs/{cid}/edit').status_code == 404)
+r = post(c, '/clients/new', {'raison_sociale': 'Mauvais mail', 'email': 'pas-une-adresse'})
+check('e-mail de tiers invalide refusé', b.one("SELECT COUNT(*) n FROM tiers")['n'] == 2)
+
+# ── Facture de vente ──
+for t in A.DOC_TYPES:
+    r = c.get(f'/documents/new?type={t}')
+    check(f'formulaire nouveau {t}', r.status_code == 200, r.status_code)
+check('numéro proposé FA-2026-0087', 'FA-2026-0087' in c.get('/documents/new?type=facture').text)
+lignes = {'desc_0': 'Prestation A', 'qte_0': '2', 'pu_0': '100.000', 'tva_0': '19', 'remise_0': '0',
+          'desc_1': 'Article B', 'qte_1': '1', 'pu_1': '50,500', 'tva_1': '7', 'remise_1': '10',
+          'desc_25': 'Ligne 26 (au-delà de 20)', 'qte_25': '1', 'pu_25': '10', 'tva_25': '0', 'remise_25': '0'}
+r = post(c, '/documents/new', dict(lignes, type='facture', client_id=cid, exercice='2026',
+                                   date_doc='2026-03-15', date_echeance='', avec_timbre='on',
+                                   notes='Test', numero='PIRATE'))
+fa = doc_id(r)
+d = b.doc(fa)
+check('facture numérotée FA-2026-0087', d['numero'] == 'FA-2026-0087', d['numero'])
+check('totaux facture', (round(d['total_ht'], 3), round(d['total_tva'], 3), round(d['total_net'], 3)) == (255.45, 41.182, 297.632),
+      (d['total_ht'], d['total_tva'], d['total_net']))
+check('3 lignes dont index 25', b.one("SELECT COUNT(*) n FROM lignes WHERE document_id=%s", (fa,))['n'] == 3)
+check('échéance par défaut : date + 30 jours', d['echeance_eff'] == date(2026, 4, 14) and d['date_echeance'] is None, d['echeance_eff'])
+r = c.get(f'/documents/{fa}'); check('fiche facture', r.status_code == 200 and '297.632' in r.text and 'Règlements' in r.text, r.status_code)
+check('lettres sur la fiche', 'Deux cent quatre-vingt-dix-sept dinars et six cent trente-deux millimes' in r.text)
+r = c.get(f'/documents/{fa}/pdf'); check('page imprimable facture', r.status_code == 200 and 'FA-2026-0087' in r.text and 'TVA 19%' in r.text, r.status_code)
+check('échéance imprimée sur la facture', '14/04/2026' in r.text)
+r = c.get(f'/documents/{fa}/edit'); check('formulaire édition (GET)', r.status_code == 200 and 'Prestation A' in r.text, r.status_code)
+check('édition : le client reste sélectionné', re.search(r'<option value="%d"[^>]*selected' % cid, r.text) is not None)
+
+# édition (plantait dans la version d'origine : variable f non définie)
+r = post(c, f'/documents/{fa}/edit', dict(lignes, type='facture', client_id=cid, exercice='2026',
+                                          date_doc='2026-03-16', avec_timbre='on',
+                                          langue='ar', ar_mahkama='x', ar_mahkama_show='1',
+                                          numero='PIRATE'))
+d = b.one("SELECT numero, statut, langue, date_doc FROM documents WHERE id=%s", (fa,))
+check('édition POST OK, numéro inchangé', r.status_code == 302 and d['numero'] == 'FA-2026-0087' and str(d['date_doc']) == '2026-03-16', d)
+check('français seulement : la langue arabe demandée est ignorée', d['langue'] == 'fr', d['langue'])
+r = c.get(f'/documents/{fa}/pdf')
+check("français seulement : la facture s'imprime en français", r.status_code == 200 and 'Facturé à' in r.text and 'Net à payer' in r.text and not ARABE.search(r.text), r.status_code)
+check("français seulement : plus d'impression en arabe", c.get(f'/documents/{fa}/pdf/ar').status_code == 404)
+check('français seulement : aucun choix de langue à la saisie', 'name="langue"' not in c.get(f'/documents/{fa}/edit').text
+      and 'name="langue"' not in c.get('/documents/new?type=facture').text)
+post(c, f'/documents/{fa}/reglements', {'montant': '297.632', 'mode': 'virement', 'date_reglement': '2026-03-20'})
+check('facture payée par un règlement', b.one("SELECT statut FROM documents WHERE id=%s", (fa,))['statut'] == 'paye')
+
+# 2e facture : numéro suivant
+r = post(c, '/documents/new', {'type': 'facture', 'client_id': cid, 'exercice': '2026', 'date_doc': '2026-03-20',
+                               'desc_0': 'X', 'qte_0': '1', 'pu_0': '1000', 'tva_0': '19'})
+fa2 = doc_id(r)
+check('2e facture FA-2026-0088', b.one("SELECT numero FROM documents WHERE id=%s", (fa2,))['numero'] == 'FA-2026-0088')
+
+# ── Devis -> facture ; avoir ──
+r = post(c, '/documents/new', {'type': 'devis', 'client_id': '', 'exercice': '2026', 'date_doc': '2026-03-01',
+                               'desc_0': 'Devis', 'qte_0': '3', 'pu_0': '10', 'tva_0': '13'})
+dv = doc_id(r)
+check('devis DEV-2026-0087', b.one("SELECT numero FROM documents WHERE id=%s", (dv,))['numero'] == 'DEV-2026-0087')
+r = post(c, f'/documents/{dv}/transformer/facture'); fa3 = doc_id(r)
+d3 = b.doc(fa3)
+check('devis converti en FA-2026-0089', d3['numero'] == 'FA-2026-0089' and d3['origine_id'] == dv and round(d3['total_ttc'], 3) == 33.9, d3['numero'])
+check('la facture issue du devis porte le timbre', d3['timbre'] == 1.0)
+check('devis marqué traité', 'Traité' in c.get(f'/documents/{dv}').text)
+check('transformation interdite -> 400', post(c, f'/documents/{fa3}/transformer/facture').status_code == 400
+      and post(c, f'/documents/{fa3}/transformer/livraison').status_code == 400)
+post(c, f'/documents/{fa3}/annuler', {'annuler': '1'})
+check('facture annulée', b.one("SELECT statut FROM documents WHERE id=%s", (fa3,))['statut'] == 'annule')
+r = post(c, f'/documents/{fa2}/transformer/avoir'); av = doc_id(r)
+d = b.doc(av)
+check('avoir AV-2026-0087 = 1190', d['numero'] == 'AV-2026-0087' and d['type'] == 'avoir' and round(d['total_ttc'], 3) == 1190.0, d['numero'])
+check("l'avoir total solde la facture", b.doc(fa2)['statut'] == 'paye' and abs(b.doc(fa2)['reste']) < 0.001)
+check('fiche avoir + page imprimable', c.get(f'/documents/{av}').status_code == 200 and c.get(f'/documents/{av}/pdf').status_code == 200)
+# avoir partiel : on réduit à 400 HT
+post(c, f'/documents/{av}/edit', {'type': 'avoir', 'client_id': cid, 'exercice': '2026', 'date_doc': '2026-03-25',
+                                  'desc_0': 'Retour partiel', 'qte_0': '1', 'pu_0': '400', 'tva_0': '19'})
+d2 = b.doc(fa2)
+check('avoir partiel : la facture redevient due pour 714', d2['statut'] == 'en_cours' and round(d2['reste'], 3) == 714.0, (d2['statut'], d2['reste']))
+
+# ── Achats ──
+r = post(c, '/documents/new', {'type': 'achat', 'client_id': fid, 'exercice': '2026', 'date_doc': '2026-03-10', 'numero': ''})
+check('achat sans numéro refusé', '/documents/new?type=achat' in r.headers['Location'])
+r = post(c, '/documents/new', {'type': 'achat', 'client_id': cid, 'exercice': '2026', 'date_doc': '2026-03-10',
+                               'numero': 'F-778/2026',
+                               'desc_0': 'Matériel', 'qte_0': '4', 'pu_0': '250', 'tva_0': '19',
+                               'desc_1': 'Livre', 'qte_1': '2', 'pu_1': '30', 'tva_1': '0'})
+ac = doc_id(r)
+d = b.doc(ac)
+check('achat enregistré, client refusé comme fournisseur', d['numero'] == 'F-778/2026' and d['tiers_id'] is None and round(d['total_tva'], 3) == 190.0, d['numero'])
+post(c, f'/documents/{ac}/edit', {'type': 'achat', 'client_id': fid, 'exercice': '2026', 'date_doc': '2026-03-10',
+                                  'numero': 'F-778/2026',
+                                  'desc_0': 'Matériel', 'qte_0': '4', 'pu_0': '250', 'tva_0': '19',
+                                  'desc_1': 'Livre', 'qte_1': '2', 'pu_1': '30', 'tva_1': '0'})
+check('achat rattaché au fournisseur', b.one("SELECT tiers_id FROM documents WHERE id=%s", (ac,))['tiers_id'] == fid)
+check('fiche achat', 'Fournisseur SA' in c.get(f'/documents/{ac}').text)
+check('pas de page imprimable pour un achat', c.get(f'/documents/{ac}/pdf').status_code == 404 and c.get(f'/documents/{ac}/fichier.pdf').status_code == 404)
+r = post(c, f'/documents/{ac}/transformer/avoir_achat'); ava = doc_id(r)
+check('avoir fournisseur', b.one("SELECT type, numero FROM documents WHERE id=%s", (ava,)) == {'type': 'avoir_achat', 'numero': 'AV-F-778/2026'})
+post(c, f'/documents/{ava}/edit', {'type': 'avoir_achat', 'client_id': fid, 'exercice': '2026', 'date_doc': '2026-03-28',
+                                   'numero': 'AVF-12', 'desc_0': 'Retour', 'qte_0': '1', 'pu_0': '250', 'tva_0': '19'})
+r = post(c, '/documents/new', {'type': 'achat', 'client_id': fid, 'exercice': '2026', 'date_doc': '2026-03-11', 'numero': 'F-778/2026',
+                               'desc_0': 'Doublon', 'qte_0': '1', 'pu_0': '0', 'tva_0': '19'})
+doublon = doc_id(r)
+check("facture d'achat en double signalée", 'porte déjà le numéro' in c.get(r.headers['Location']).text)
+post(c, f'/documents/{doublon}/delete')
+
+# ── Listes ──
+for t in A.DOC_TYPES:
+    r = c.get(f'/documents?type={t}')
+    check(f'liste {t}', r.status_code == 200, r.status_code)
+check('type inconnu -> 404', c.get('/documents?type=xxx').status_code == 404)
+r = c.get('/documents?type=facture&statut=paye&date_debut=2026-03-01&date_fin=2026-03-31&client_id=%d' % cid)
+check('liste filtrée (payées)', r.status_code == 200 and 'FA-2026-0087' in r.text and 'FA-2026-0088' not in r.text)
+r = c.get('/documents?type=facture&statut=en_cours')
+check('liste filtrée (non soldées)', 'FA-2026-0088' in r.text and 'FA-2026-0087' not in r.text and 'FA-2026-0089' not in r.text)
+
+# ── TVA ──
+# Ventes mars : FA87 (200@19 + 45.45@7 + 10@0), FA88 (1000@19), FA89 annulée, AV (-400@19)
+#   base 19% = 200+1000-400 = 800 -> TVA 152 ; 7% : 45.45 -> 3.182 ; 0% : 10
+# Achats : 1000@19 -> 190, 60@0 ; avoir -250@19 -> -47.5  => déductible 142.5
+with A.app.test_request_context('/tva'):
+    try:
+        A.synthese(date(2026, 3, 1), date(2026, 3, 31))
+        hors_espace = 'aucune erreur'
+    except Exception as e:
+        hors_espace = type(e).__name__
+    A._close(None)
+check("hors de l'espace d'une société, aucune de ses tables n'est visible", hors_espace == 'UndefinedTable', hors_espace)
+syn = b.contexte(A.synthese, date(2026, 3, 1), date(2026, 3, 31))
+check('TVA collectée 155.182', syn['vente']['tva'] == 155.182 and syn['vente']['ht'] == 855.45, syn['vente'])
+check('TVA déductible 142.500', syn['achat']['tva'] == 142.5 and syn['achat']['ht'] == 810.0, syn['achat'])
+check('TVA à payer 12.682', syn['solde'] == 12.682, syn['solde'])
+r = c.get('/tva?du=2026-03-01&au=2026-03-31')
+check('page TVA', r.status_code == 200 and '12.682' in r.text and 'TVA à payer' in r.text and 'FA-2026-0089' not in r.text, r.status_code)
+check('timbre sur page TVA', '1.000 TND' in r.text)
+check('page TVA défaut + période vide', c.get('/tva').status_code == 200 and 'Aucune vente' in c.get('/tva?du=2020-01-01&au=2020-01-31').text)
+r = c.get('/'); check('tableau de bord', r.status_code == 200 and '855.450' in r.text and '12.682' in r.text, r.status_code)
+
+# ── Verrouillage / suppressions ──
+post(c, f'/documents/{fa}/verrouiller', {'verrouille': '1'})
+r = c.get(f'/documents/{fa}/edit'); check('édition bloquée si verrouillé', r.status_code == 302)
+post(c, f'/documents/{fa}/delete'); check('suppression bloquée si verrouillé', b.one("SELECT 1 x FROM documents WHERE id=%s", (fa,)) is not None)
+post(c, f'/clients/{cid}/delete'); check('client avec documents non supprimable', b.one("SELECT 1 x FROM tiers WHERE id=%s", (cid,)) is not None)
+post(c, f'/exercices/{eid}/delete'); check('exercice avec documents non supprimable', b.one("SELECT 1 x FROM exercices WHERE id=%s", (eid,)) is not None)
+post(c, f'/documents/{dv}/delete'); check('devis supprimé, facture issue conservée', b.one("SELECT origine_id FROM documents WHERE id=%s", (fa3,)) == {'origine_id': None})
+check('document inexistant -> 404', c.get('/documents/99999').status_code == 404)
+check('api next-numero', c.get('/api/next-numero?type=facture&exercice=2026').json == {'numero': 'FA-2026-0090'})
+check('api clients', c.get('/api/clients').json[0]['id'] == cid)
+
+# ── Logo ──
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(b'<svg/>'), 'x.svg')}, content_type='multipart/form-data')
+check('logo SVG refusé', r.status_code == 400)
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(b'<script>alert(1)</script>'), 'faux.png')}, content_type='multipart/form-data')
+check('faux PNG (contenu non image) refusé', r.status_code == 400)
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(b'%PDF-1.4 pas une image'), 'logo.png')}, content_type='multipart/form-data')
+check('PDF refusé comme logo', r.status_code == 400)
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(b'\x89PNG\r\n\x1a\n' + b'0' * 32), 'mon logo.PNG')}, content_type='multipart/form-data')
+check('logo PNG accepté et servi', r.status_code == 200 and c.get(r.json['url']).status_code == 200, r.text)
+check('page paramètres', c.get('/parametres').status_code == 200)
+
+# ── Mot de passe / déconnexion ──
+post(c, '/compte/mot-de-passe', {'actuel': 'faux', 'nouveau': 'Nouveau-123456', 'confirmation': 'Nouveau-123456'})
+post(c, '/compte/mot-de-passe', {'actuel': MDP, 'nouveau': 'Nouveau-123456', 'confirmation': 'Nouveau-123456'})
+post(c, '/logout')
+check('déconnecté', c.get('/').status_code == 302)
+check('ancien mot de passe refusé', connexion(c, 'admin', MDP).status_code == 200)
+check('nouveau mot de passe accepté', connexion(c, 'admin', 'Nouveau-123456').status_code == 302)
+
+# ── Français uniquement : aucun écran ne contient de texte arabe ──
+EMOJI = re.compile('[\U0001F300-\U0001FAFF☀-➿⏩-⏿⬀-⯿＋▶]')
+avec_emoji, sans_icone = [], []
+for url in ('/', '/documents?type=facture', '/documents/new?type=facture', '/documents/new?type=achat', f'/documents/{fa}', f'/documents/{fa2}/edit',
+            f'/documents/{fa}/pdf', '/clients', '/fournisseurs', '/clients/new', '/articles', '/echeancier', '/retenues', '/exports', '/tva',
+            '/exercices', '/parametres', '/utilisateurs', '/journal', '/compte'):
+    r = c.get(url)
+    check(f'français seulement : {url}', r.status_code == 200 and not ARABE.search(r.text) and 'lang="fr"' in r.text, r.status_code)
+    if EMOJI.search(r.text):
+        avec_emoji.append(url)
+    if '<svg class="ic"' not in r.text:
+        sans_icone.append(url)
+page_connexion = A.app.test_client().get('/login').text
+check('français seulement : page de connexion', not ARABE.search(page_connexion))
+
+# ── Icônes : pictogrammes au trait partout, plus aucun emoji ──
+check('icônes : aucun emoji dans les écrans', avec_emoji == [] and not EMOJI.search(page_connexion), avec_emoji)
+check('icônes : chaque écran affiche des pictogrammes SVG', sans_icone == [], sans_icone)
+menu = c.get('/').text
+menu = menu[menu.index('<aside'):menu.index('</aside>')]
+check('icônes : chaque ligne du menu a la sienne (21 liens, 21 icônes)', menu.count('class="nav-link') == 21 and menu.count('<svg class="ic"') == 21,
+      (menu.count('class="nav-link'), menu.count('<svg class="ic"')))
+check('icônes : la page affichée est signalée dans le menu', menu.count('aria-current="page"') == 1 and 'nav-link active" aria-current="page"' in menu)
+check('icônes : chaque type de document et de tiers a une icône connue',
+      all(d['icon'] in A.icones.ICONES for d in list(A.DOC_TYPES.values()) + list(A.TIERS_TYPES.values())))
+t = c.get('/documents?type=facture').text
+check('icônes : un bouton réduit à une icône garde un libellé lisible', 'title="Ouvrir" aria-label="Ouvrir"' in t and 'title="Imprimer" aria-label="Imprimer"' in t)
+
+# ── Logo du logiciel ──
+anonyme = A.app.test_client()
+r = anonyme.get('/static/logo-fonce.png')
+check('logo : servi sans connexion (la page de connexion en a besoin)', r.status_code == 200 and r.mimetype == 'image/png' and r.data[:4] == b'\x89PNG', r.status_code)
+check('logo : affiché sur la page de connexion, avec l\'icône de l\'onglet', '/static/logo-fonce.png' in page_connexion and 'rel="icon"' in page_connexion and '/static/favicon.png' in page_connexion)
+check('logo : affiché dans le menu, avec l\'icône de l\'onglet', '/static/logo-clair.png' in menu and '/static/favicon.png' in c.get('/').text)
+check('logo : un fichier inexistant ou hors du dossier ne sort pas', anonyme.get('/static/absent.png').status_code == 404 and anonyme.get('/static/../app.py').status_code in (302, 404))
+
+# ── Montants en lettres ──
+cas = {0: 'Zéro dinar', 1: 'Un dinar', 70: 'Soixante-dix dinars', 71: 'Soixante-et-onze dinars',
+       80: 'Quatre-vingts dinars', 81: 'Quatre-vingt-un dinars', 90: 'Quatre-vingt-dix dinars',
+       91: 'Quatre-vingt-onze dinars', 200: 'Deux cents dinars', 201: 'Deux cent un dinars',
+       1000: 'Mille dinars', 80000: 'Quatre-vingt mille dinars', 200000: 'Deux cent mille dinars',
+       1000000: 'Un million de dinars', 1234.56: 'Mille deux cent trente-quatre dinars et cinq cent soixante millimes',
+       1.9996: 'Deux dinars', 0.001: 'Zéro dinar et un millime'}
+for n, attendu in cas.items():
+    check(f'lettres {n}', mel(n) == attendu, mel(n))
+
+b.fin()

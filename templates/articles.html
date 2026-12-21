@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Catalogue d'articles{% endblock %}
+{% block content %}
+<div class="entete-page">
+  <h2>Catalogue d'articles et de services</h2>
+  <div class="actions">
+    <form method="GET" style="display:flex;gap:8px">
+      <input type="search" name="q" value="{{ rech }}" placeholder="Désignation ou référence…" maxlength="60" style="width:230px">
+      <button type="submit" class="btn btn-secondary">Chercher</button>
+    </form>
+    {% if not lecture_seule %}<a href="{{ BASE }}/articles/new" class="btn btn-primary">{{ ico('plus') }} Nouvel article</a>{% endif %}
+  </div>
+</div>
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Référence</th><th>Désignation</th><th>Unité</th><th class="num">Prix de vente HT</th>
+        <th class="num">Prix d'achat HT</th><th class="num">TVA</th><th>État</th><th></th></tr></thead>
+      <tbody>
+        {% for a in articles %}
+        <tr style="{{ 'opacity:.55' if not a.actif }}">
+          <td>{{ a.reference or '—' }}</td>
+          <td><strong>{{ a.designation }}</strong></td>
+          <td>{{ a.unite or '—' }}</td>
+          <td class="num">{{ a.prix_vente|tnd }}</td>
+          <td class="num">{{ a.prix_achat|tnd }}</td>
+          <td class="num">{{ a.tva|nb }} %</td>
+          <td><span class="badge {{ 'badge-paye' if a.actif else 'badge-emis' }}">{{ 'Actif' if a.actif else 'Masqué' }}</span></td>
+          <td class="actions">
+            {% if not lecture_seule %}
+            <a href="{{ BASE }}/articles/{{ a.id }}/edit" class="btn btn-secondary btn-sm" title="Modifier" aria-label="Modifier">{{ ico('modifier') }}</a>
+            <form method="POST" action="{{ BASE }}/articles/{{ a.id }}/delete" style="display:inline"
+                  onsubmit="return confirm('Retirer cet article du catalogue ? Les documents déjà saisis ne changent pas.')">
+              <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty">{{ 'Aucun article ne correspond à la recherche.' if rech else "Le catalogue est vide : ajoutez vos articles et services pour ne plus retaper prix et TVA à chaque facture." }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="muted" style="font-size:12px">Sur une facture, tapez les premières lettres de la désignation : le prix (de vente ou d'achat selon le document) et le taux de TVA se remplissent. Ils restent modifiables ligne par ligne.</p>
+{% endblock %}

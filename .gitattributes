@@ -1,0 +1,4 @@
+# Les scripts doivent garder des fins de ligne Unix, sinon ils ne démarrent pas sur Ubuntu
+* text=auto eol=lf
+*.png binary
+*.jpg binary

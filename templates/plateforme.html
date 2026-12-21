@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Sociétés{% endblock %}
+{% block extra_style %}
+<style>
+  .inactif td { opacity:.6; } .inactif td.actions { opacity:1; }
+  .code { font-family:Consolas, "Courier New", monospace; background:var(--card-2); border:1px solid var(--line);
+          border-radius:6px; padding:1px 7px; font-size:12.5px; white-space:nowrap; }
+  .aide { font-size:12px; color:var(--ink-2); line-height:1.8; margin-top:14px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="entete-page">
+  <h2>{{ ico('societes') }} Sociétés <span style="font-size:13px;color:var(--ink-3)">({{ societes|length }}, dont {{ nb_actives }} active{{ 's' if nb_actives > 1 }})</span></h2>
+  <div class="actions"><a href="#nouvelle" class="btn btn-success">{{ ico('plus') }} Nouvelle société</a></div>
+</div>
+
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Société</th><th>Code société</th><th>État</th><th class="num">Comptes</th><th class="num">Documents</th>
+        <th>Dernière connexion</th><th class="num">Volume</th><th></th></tr></thead>
+      <tbody>
+        {% for s in societes %}
+        <tr class="{{ 'inactif' if not s.actif }}">
+          <td><strong>{{ s.nom }}</strong>{% if s.note %}<div class="muted" style="font-size:12px">{{ s.note }}</div>{% endif %}</td>
+          <td><span class="code">{{ s.code }}</span></td>
+          <td>{% if not s.pret %}<span class="badge badge-retard">données absentes</span>
+              {% elif s.actif %}<span class="badge badge-paye">active</span>
+              {% else %}<span class="badge badge-annule">suspendue</span>{% endif %}</td>
+          {% if s.stats %}
+          <td class="num">{{ s.stats.nb_users }}</td>
+          <td class="num">{{ s.stats.nb_docs }}</td>
+          <td>{{ s.stats.derniere_connexion.astimezone().strftime('%d/%m/%Y %H:%M') if s.stats.derniere_connexion else 'jamais' }}</td>
+          <td class="num">{{ s.stats.taille|taille }}</td>
+          {% else %}<td class="num">—</td><td class="num">—</td><td>—</td><td class="num">—</td>{% endif %}
+          <td class="actions"><a href="{{ BASE }}/plateforme/societes/{{ s.code }}" class="btn btn-secondary btn-sm">Gérer</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty">Aucune société pour l'instant. Créez la première ci-dessous.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="max-width:860px" id="nouvelle">
+  <div class="card-header"><h2>{{ ico('plus') }} Nouvelle société</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/plateforme/societes/new">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Nom de la société *</label>
+          <input type="text" name="nom" required maxlength="120" placeholder="ex : Garage Ben Ali">
+        </div>
+        <div class="form-group">
+          <label>Code société * (2 à 20 lettres minuscules ou chiffres)</label>
+          <input type="text" name="code" required minlength="2" maxlength="20" pattern="[a-z][a-z0-9]{1,19}"
+                 autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="ex : benali">
+        </div>
+        <div class="form-group">
+          <label>Identifiant de son administrateur *</label>
+          <input type="text" name="admin_user" required minlength="3" maxlength="40" pattern="[A-Za-z0-9._@\-]+" autocomplete="off" value="admin">
+        </div>
+        <div class="form-group">
+          <label>Nom de l'administrateur</label>
+          <input type="text" name="admin_nom" maxlength="80">
+        </div>
+        <div class="form-group">
+          <label>Mot de passe provisoire * (10 caractères min., avec lettre et chiffre)</label>
+          <input type="password" name="password" required minlength="10" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>Confirmation *</label>
+          <input type="password" name="confirmation" required minlength="10" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button type="submit" class="btn btn-success">Créer la société</button>
+      </div>
+    </form>
+    <div class="aide">
+      <div>• Chaque société reçoit un espace entièrement séparé : ses clients, ses factures, sa numérotation, ses utilisateurs, son logo et ses réglages d'e-mail.</div>
+      <div>• Le code société ne se modifie plus ensuite : ses utilisateurs le saisissent à chaque connexion, avec leur identifiant et leur mot de passe.</div>
+      <div>• Transmettez le code, l'identifiant et le mot de passe provisoire à l'administrateur de la société. Il devra choisir son propre mot de passe à la première connexion, puis créera lui-même ses utilisateurs.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+# HTTPS automatique (Let's Encrypt) pour le domaine défini dans .env ; HTTP est redirigé vers HTTPS
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Pièces jointes : 10 Mo par fichier, 16 Mo par envoi (limite appliquée par l'application)
+	request_body {
+		max_size 20MB
+	}
+	# Facultatif : réserver la console de la plateforme (/plateforme) à votre adresse IP fixe.
+	# Retirez les « # » des 5 lignes suivantes, remplacez 203.0.113.10 par votre adresse,
+	# puis :  sudo docker compose restart caddy
+	# @console_hors_bureau {
+	# 	path /plateforme /plateforme/*
+	# 	not remote_ip 203.0.113.10
+	# }
+	# respond @console_hors_bureau 403
+	reverse_proxy app:5007
+}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Exports{% endblock %}
+{% block extra_style %}
+<style>
+  .exp { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); }
+  .exp:last-child { border-bottom:0; }
+  .exp .n { flex:1; font-weight:600; }
+  .exp .d { font-weight:400; font-size:12px; color:var(--ink-2); }
+</style>
+{% endblock %}
+{% block content %}
+<div class="entete-page">
+  <h2>Exports pour le comptable — du {{ du|date_fr }} au {{ au|date_fr }}</h2>
+  <a href="{{ BASE }}/exports/tout.xlsx?du={{ du }}&au={{ au }}" class="btn btn-primary">{{ ico('telecharger') }} Tout dans un seul classeur Excel</a>
+</div>
+<div class="mois-liens">
+  {% set noms = ['Janv.','Févr.','Mars','Avr.','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'] %}
+  {% for d1, d2 in mois %}
+  <a href="{{ BASE }}/exports?du={{ d1 }}&au={{ d2 }}" class="btn btn-sm {{ 'btn-primary' if d1 == du and d2 == au else 'btn-secondary' }}">{{ noms[loop.index0] }} {{ d1.year }}</a>
+  {% endfor %}
+  <a href="{{ BASE }}/exports?du={{ mois[0][0] }}&au={{ mois[11][1] }}" class="btn btn-sm {{ 'btn-primary' if mois[0][0] == du and mois[11][1] == au else 'btn-secondary' }}">Année {{ mois[0][0].year }}</a>
+</div>
+<div class="card">
+  <form method="GET" class="periode">
+    <div><label>Du</label><input type="date" name="du" value="{{ du }}" required></div>
+    <div><label>Au</label><input type="date" name="au" value="{{ au }}" required></div>
+    <button type="submit" class="btn btn-secondary">Changer la période</button>
+  </form>
+</div>
+
+<div class="card">
+  {% set details = {
+      'ventes': 'Une ligne par facture et par avoir : bases HT et TVA ventilées par taux, timbre, retenue, réglé, reste dû.',
+      'achats': 'Une ligne par facture et par avoir fournisseur, avec la même ventilation par taux de TVA.',
+      'tva': 'TVA collectée et déductible par taux, TVA à payer ou crédit, retenues de TVA.',
+      'reglements': 'Journal de trésorerie : encaissements et décaissements par date, mode et référence.',
+      'retenues': 'Retenues opérées sur les fournisseurs et subies de la part des clients, avec leurs certificats.',
+      'echeancier': "Factures non soldées, clients et fournisseurs, avec l'ancienneté du retard." } %}
+  {% for cle, (titre, _) in exports.items() %}
+  <div class="exp">
+    <div class="n">{{ titre }}<div class="d">{{ details[cle] }}</div></div>
+    <a href="{{ BASE }}/exports/{{ cle }}.xlsx?du={{ du }}&au={{ au }}" class="btn btn-secondary btn-sm">Excel</a>
+    <a href="{{ BASE }}/exports/{{ cle }}.csv?du={{ du }}&au={{ au }}" class="btn btn-secondary btn-sm">CSV</a>
+  </div>
+  {% endfor %}
+</div>
+<p class="muted" style="font-size:12px">
+  Excel : montants et dates sont de vrais nombres et dates, prêts pour les totaux et les filtres.
+  CSV : séparateur « ; » et virgule décimale, pour Excel en français ou l'import dans un logiciel comptable.
+  Chaque export est noté dans le journal de sécurité.
+</p>
+{% endblock %}

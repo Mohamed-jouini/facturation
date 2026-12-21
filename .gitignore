@@ -1,0 +1,15 @@
+# Secrets et données : ne jamais les envoyer sur GitHub
+.env
+.env.*
+!.env.example
+backups/
+*.db
+*.gpg
+
+# Fichiers de travail
+__pycache__/
+*.pyc
+*.bak
+.claude/
+venv/
+.venv/

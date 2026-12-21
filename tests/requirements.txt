@@ -1,0 +1,5 @@
+# Outils nécessaires aux tests uniquement (pas au serveur)
+pgserver>=0.1.4
+aiosmtpd>=1.4
+pypdf>=4
+pyflakes>=3

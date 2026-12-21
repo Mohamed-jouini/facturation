@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block title %}Tableau de bord{% endblock %}
+{% block extra_style %}
+<style>
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+  .top h1 { font-size:28px; }
+  .top .pill { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 14px; font-size:12.5px; color:var(--ink-2); text-decoration:none; }
+  .lbl { font-size:10.5px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-2); }
+
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:16px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); padding:16px 18px; min-width:0; text-decoration:none; color:inherit; display:block; position:relative; transition:border-color .12s, box-shadow .12s; }
+  .kpi:hover { border-color:#D6C7A6; box-shadow:0 2px 4px rgba(58,64,48,.06), 0 12px 28px rgba(58,64,48,.09); }
+  .kpi .pic { position:absolute; top:13px; right:14px; width:32px; height:32px; border-radius:9px; background:var(--gold-soft); color:var(--gold-2); display:grid; place-items:center; }
+  .kpi .pic .ic { width:17px; height:17px; }
+  .kpi .lbl { padding-right:38px; }
+  .kpi .val { font-family:var(--serif); font-size:22px; margin:10px 0 4px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .kpi .val small { font-size:12px; color:var(--ink-3); font-family:var(--sans); }
+  .kpi .sub { font-size:12px; color:var(--ink-2); }
+
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+  .pad { padding:18px 20px; }
+  .row2 .card, .row3 .card { margin-bottom:16px; }
+
+  /* Anneau */
+  .donut { display:flex; align-items:center; justify-content:center; gap:18px 20px; margin-top:14px; flex-wrap:wrap; }
+  .donut svg { width:150px; height:150px; flex:none; transform:rotate(-90deg); }
+  .donut .centre { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  .donut .centre b { font-family:var(--serif); font-weight:500; font-size:17px; }
+  .donut .centre span { font-size:10.5px; color:var(--ink-2); }
+  .legende { flex:1 1 230px; min-width:230px; display:grid; grid-template-columns:auto 1fr auto auto; gap:9px 12px; align-items:center; font-size:12.5px; }
+  .legende i { width:9px; height:9px; border-radius:2px; display:block; }
+  .legende .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .legende .v { text-align:right; font-variant-numeric:tabular-nums; }
+  .legende .p { text-align:right; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+
+  /* Barres mensuelles */
+  .cle { display:flex; gap:14px; font-size:11.5px; color:var(--ink-2); }
+  .cle i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
+  .barres { display:grid; grid-template-columns:repeat(12,1fr); gap:6px; height:170px; align-items:end; margin-top:16px;
+            border-bottom:1px solid var(--line); background:repeating-linear-gradient(to top, transparent 0 41.5px, var(--line) 41.5px 42.5px); }
+  .barres .m { display:flex; gap:3px; align-items:flex-end; justify-content:center; height:100%; }
+  .barres .b { width:38%; max-width:14px; border-radius:2px 2px 0 0; min-height:0; }
+  .barres .v { background:var(--olive); } .barres .a { background:var(--gold); }
+  .mois { display:grid; grid-template-columns:repeat(12,1fr); gap:6px; margin-top:7px; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-2); text-align:center; }
+
+  /* Listes */
+  .liste { margin-top:10px; }
+  .liste a { display:grid; grid-template-columns:1fr auto auto; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); text-decoration:none; color:inherit; font-size:12.5px; align-items:center; }
+  .liste a:hover .n { color:var(--gold-2); }
+  .liste .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .liste .d { color:var(--ink-2); white-space:nowrap; }
+  .liste .d.retard { color:var(--bad); font-weight:600; }
+  .liste .v { font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .vide { color:var(--ink-3); font-size:12.5px; padding:18px 0 6px; }
+  .lignes { margin-top:10px; font-size:12.5px; }
+  .lignes div { display:flex; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line); }
+  .lignes div:last-child { border-bottom:0; }
+  .gros { font-family:var(--serif); font-size:26px; margin-top:10px; font-variant-numeric:tabular-nums; }
+  .jauge { height:6px; border-radius:99px; background:#E9E2D2; margin:12px 0 4px; overflow:hidden; }
+  .jauge i { display:block; height:100%; background:var(--gold); border-radius:99px; }
+  .lien { margin-top:14px; }
+  .alerte { background:#F6EBD3; border:1px solid #E8D5AB; border-radius:10px; padding:12px 16px; margin-bottom:16px; color:#7A5A1E; }
+
+  @media(max-width:1000px){ .kpis{grid-template-columns:repeat(2,1fr)} .row3{grid-template-columns:1fr} .row2{grid-template-columns:1fr} }
+  @media(max-width:520px){ .kpis{grid-template-columns:1fr} }
+</style>
+{% endblock %}
+
+{% block content %}
+{% set noms_mois = ['Janv','Févr','Mars','Avr','Mai','Juin','Juil','Août','Sept','Oct','Nov','Déc'] %}
+<div class="top">
+  <h1>Tableau de bord</h1>
+  <a class="pill" href="{{ BASE }}/exercices">Exercice {{ exercice }}</a>
+</div>
+
+{% if not cabinet.raison_sociale and is_admin %}
+<div class="alerte">
+  {{ ico('alerte') }} <strong>Société non configurée</strong> —
+  <a href="{{ BASE }}/parametres" style="color:#7A5A1E;font-weight:700">Renseigner la raison sociale, le matricule fiscal et le RIB →</a>
+</div>
+{% endif %}
+
+<div class="kpis">
+  <a class="kpi" href="{{ BASE }}/documents?type=facture">
+    <span class="pic">{{ ico('facture') }}</span>
+    <div class="lbl">Ventes HT</div>
+    <div class="val">{{ syn.vente.ht|tnd }} <small>TND</small></div>
+    <div class="sub">factures − avoirs</div>
+  </a>
+  <a class="kpi" href="{{ BASE }}/documents?type=achat">
+    <span class="pic">{{ ico('achat') }}</span>
+    <div class="lbl">Achats HT</div>
+    <div class="val">{{ syn.achat.ht|tnd }} <small>TND</small></div>
+    <div class="sub">factures fournisseurs − avoirs</div>
+  </a>
+  <a class="kpi" href="{{ BASE }}/echeancier">
+    <span class="pic">{{ ico('echeancier') }}</span>
+    <div class="lbl">À encaisser</div>
+    <div class="val">{{ impayes.total|tnd }} <small>TND</small></div>
+    <div class="sub">{{ impayes.nb }} facture(s) client non soldée(s)</div>
+  </a>
+  <a class="kpi" href="{{ BASE }}/tva">
+    <span class="pic">{{ ico('tva') }}</span>
+    <div class="lbl">{{ 'TVA à payer' if syn.solde >= 0 else 'Crédit de TVA' }}</div>
+    <div class="val">{{ (syn.solde|abs)|tnd }} <small>TND</small></div>
+    <div class="sub">collectée − déductible, exercice {{ exercice }}</div>
+  </a>
+</div>
+
+<div class="row2">
+  <div class="card pad">
+    <div class="lbl">Répartition des ventes par client</div>
+    {% if parts %}
+    <div class="donut">
+      <div style="position:relative;width:150px;height:150px;flex:none">
+        <svg viewBox="0 0 42 42" role="img" aria-label="Répartition des ventes par client">
+          <circle cx="21" cy="21" r="15.9155" fill="none" stroke="#E9E2D2" stroke-width="7"/>
+          {% for r in parts %}
+          <circle cx="21" cy="21" r="15.9155" fill="none" stroke="{{ r.couleur }}" stroke-width="7"
+                  stroke-dasharray="{{ r.pct }} {{ 100 - r.pct }}" stroke-dashoffset="{{ -r.debut }}"><title>{{ r.nom }} : {{ r.pct|nb }} %</title></circle>
+          {% endfor %}
+        </svg>
+        <div class="centre"><b>{{ "{:,.0f}".format(total_parts).replace(',', ' ') }}</b><span>TND HT vendus</span></div>
+      </div>
+      <div class="legende">
+        {% for r in parts %}
+        <i style="background:{{ r.couleur }}"></i><span class="n" title="{{ r.nom }}">{{ r.nom }}</span>
+        <span class="p">{{ r.pct|round|int }} %</span><span class="v">{{ r.ht|tnd }}</span>
+        {% endfor %}
+      </div>
+    </div>
+    {% else %}
+    <div class="vide">Aucune vente sur l'exercice {{ exercice }}.</div>
+    {% endif %}
+  </div>
+
+  <div class="card pad">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div class="lbl">Ventes et achats par mois (HT)</div>
+      <div class="cle"><span><i style="background:var(--olive)"></i>Ventes</span><span><i style="background:var(--gold)"></i>Achats</span></div>
+    </div>
+    <div class="barres">
+      {% for m in mois %}
+      <div class="m">
+        <div class="b v" style="height:{{ m.pv }}%" title="{{ noms_mois[loop.index0] }} — ventes : {{ m.vente|tnd }} TND"></div>
+        <div class="b a" style="height:{{ m.pa }}%" title="{{ noms_mois[loop.index0] }} — achats : {{ m.achat|tnd }} TND"></div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="mois">{% for n in noms_mois %}<span>{{ n }}</span>{% endfor %}</div>
+  </div>
+</div>
+
+<div class="row3">
+  {% for titre, liste, vide, lien, txt in [
+      ('Factures clients à encaisser', a_encaisser, 'Aucune facture client en attente.', '/echeancier', "Ouvrir l'échéancier clients"),
+      ('Factures fournisseurs à payer · ' ~ (a_payer.total|tnd) ~ ' TND', a_regler, 'Aucune facture fournisseur à payer.', '/echeancier?sens=achat', "Ouvrir l'échéancier fournisseurs")] %}
+  <div class="card pad">
+    <div class="lbl">{{ titre }}</div>
+    {% if liste %}
+    <div class="liste">
+      {% for d in liste %}
+      <a href="{{ BASE }}/documents/{{ d.id }}">
+        <span class="n" title="{{ d.numero }}">{{ d.client_nom or d.numero }}</span>
+        <span class="d {{ 'retard' if d.echeance_eff < auj }}" title="Échéance">{{ d.echeance_eff|date_fr }}</span>
+        <span class="v" title="Reste dû">{{ d.reste|tnd }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="vide">{{ vide }}</div>
+    {% endif %}
+    <div class="lien"><a href="{{ BASE }}{{ lien }}" class="btn btn-secondary btn-sm">{{ txt }}</a></div>
+  </div>
+  {% endfor %}
+
+  <div class="card pad">
+    <div class="lbl">TVA du mois en cours</div>
+    <div class="gros">{{ (tva_mois.solde|abs)|tnd }} <small style="font-size:12px;color:var(--ink-3);font-family:var(--sans)">TND</small></div>
+    <div style="font-size:12px;color:var(--ink-2)">{{ 'à payer' if tva_mois.solde >= 0 else 'de crédit à reporter' }}</div>
+    {% set pct = (100 * tva_mois.achat.tva / tva_mois.vente.tva) if tva_mois.vente.tva > 0 else 0 %}
+    <div class="jauge"><i style="width:{{ [pct, 100]|min|round(1) }}%"></i></div>
+    <div style="font-size:11.5px;color:var(--ink-2)">{{ pct|round|int }} % de la TVA collectée est couverte par la TVA déductible</div>
+    <div class="lignes">
+      <div><span>TVA collectée</span><strong>{{ tva_mois.vente.tva|tnd }}</strong></div>
+      <div><span>TVA déductible</span><strong>{{ tva_mois.achat.tva|tnd }}</strong></div>
+    </div>
+    <div class="lien"><a href="{{ BASE }}/tva" class="btn btn-secondary btn-sm">Ouvrir l'état de TVA</a></div>
+  </div>
+</div>
+
+{% if not lecture_seule %}
+<div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+  <a href="{{ BASE }}/documents/new?type=facture" class="btn btn-primary">{{ ico('plus') }} Facture de vente</a>
+  <a href="{{ BASE }}/documents/new?type=achat"   class="btn btn-success">{{ ico('plus') }} Facture d'achat</a>
+  <a href="{{ BASE }}/documents/new?type=devis"   class="btn btn-secondary">{{ ico('plus') }} Devis</a>
+  <a href="{{ BASE }}/clients/new"                class="btn btn-secondary">{{ ico('plus') }} Client</a>
+  <a href="{{ BASE }}/fournisseurs/new"           class="btn btn-secondary">{{ ico('plus') }} Fournisseur</a>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header"><h2>Documents récents</h2></div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>N°</th><th>Type</th><th>Tiers</th><th>Date</th><th class="num">Net TTC</th><th>Statut</th></tr></thead>
+      <tbody>
+        {% for d in docs_recents %}
+        <tr>
+          <td><a href="{{ BASE }}/documents/{{ d.id }}" style="font-weight:600;color:var(--ink);text-decoration:none">{{ d.numero }}</a></td>
+          <td>{{ DOC_TYPES[d.type].label }}</td>
+          <td>{{ d.client_nom or '—' }}</td>
+          <td>{{ d.date_doc | date_fr }}</td>
+          <td class="num">{{ d.total_net|tnd }}</td>
+          {% set e = etat(d) %}<td><span class="badge badge-{{ e[0] }}">{{ e[1] }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">Aucun document pour le moment</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

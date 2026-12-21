@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}{{ esp.nom }}{% endblock %}
+{% block extra_style %}
+<style>
+  .code { font-family:Consolas, "Courier New", monospace; background:var(--card-2); border:1px solid var(--line);
+          border-radius:6px; padding:1px 7px; font-size:12.5px; white-space:nowrap; }
+  .chiffres { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; margin-bottom:16px; }
+  .chiffres .card { margin:0; padding:14px 18px; }
+  .chiffres small { display:block; font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-2); font-weight:700; }
+  .chiffres b { display:block; font-family:var(--serif); font-weight:500; font-size:22px; margin-top:4px; }
+  details.pw { display:inline-block; position:relative; }
+  details.pw summary { list-style:none; cursor:pointer; }
+  details.pw summary::-webkit-details-marker { display:none; }
+  details.pw form { position:absolute; right:0; top:34px; z-index:50; background:#fff; border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 14px 36px rgba(72,64,54,.18); padding:14px; display:flex; flex-direction:column; gap:8px; width:260px; }
+  .inactif td { opacity:.55; } .inactif td.actions { opacity:1; }
+  .aide { font-size:12px; color:var(--ink-2); line-height:1.8; margin-top:12px; }
+  @media (max-width: 860px) { .chiffres { grid-template-columns:1fr 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="entete-page">
+  <h2>{{ ico('societes') }} {{ esp.nom }}
+    {% if not esp.pret %}<span class="badge badge-retard">données absentes</span>
+    {% elif esp.actif %}<span class="badge badge-paye">active</span>
+    {% else %}<span class="badge badge-annule">suspendue</span>{% endif %}</h2>
+  <div class="actions">
+    <a href="{{ BASE }}/plateforme" class="btn btn-secondary">← Toutes les sociétés</a>
+    <form method="POST" action="{{ BASE }}/plateforme/societes/{{ esp.code }}/etat" style="display:inline"
+          {% if esp.actif %}onsubmit="return confirm('Suspendre cette société ? Ses utilisateurs seront déconnectés immédiatement. Ses données sont conservées.')"{% endif %}>
+      <input type="hidden" name="actif" value="{{ '0' if esp.actif else '1' }}">
+      {% if esp.actif %}<button type="submit" class="btn btn-warning">{{ ico('pause') }} Suspendre</button>
+      {% else %}<button type="submit" class="btn btn-success">{{ ico('lecture') }} Réactiver</button>{% endif %}
+    </form>
+  </div>
+</div>
+
+{% if stats %}
+<div class="chiffres">
+  <div class="card"><small>Utilisateurs actifs</small><b>{{ stats.nb_users }}</b></div>
+  <div class="card"><small>Documents</small><b>{{ stats.nb_docs }}</b></div>
+  <div class="card"><small>Dernière connexion</small><b style="font-size:16px;margin-top:9px">{{ stats.derniere_connexion.astimezone().strftime('%d/%m/%Y %H:%M') if stats.derniere_connexion else 'jamais' }}</b></div>
+  <div class="card"><small>Volume en base</small><b>{{ stats.taille|taille }}</b></div>
+</div>
+{% else %}
+<div class="flash error" style="margin:0 0 16px">Cette société est inscrite au registre, mais ses données sont absentes de la base (restauration incomplète ?). Elle ne peut pas se connecter.</div>
+{% endif %}
+
+<div class="card" style="max-width:860px">
+  <div class="card-header"><h2>Fiche</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/plateforme/societes/{{ esp.code }}/edit">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Nom de la société *</label>
+          <input type="text" name="nom" value="{{ esp.nom }}" required maxlength="120">
+        </div>
+        <div class="form-group">
+          <label>Code société (non modifiable)</label>
+          <div style="padding:7px 0"><span class="code">{{ esp.code }}</span> &nbsp;<span class="muted">créée le {{ esp.created_at|date_fr }}</span></div>
+        </div>
+        <div class="form-group full">
+          <label>Note interne (contact, abonnement… invisible pour la société)</label>
+          <textarea name="note" maxlength="500">{{ esp.note }}</textarea>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </div>
+    </form>
+    <div class="aide">Le nom affiché sur les factures de la société se règle par elle-même, dans ses Paramètres.</div>
+  </div>
+</div>
+
+{% if utilisateurs is not none %}
+<div class="card">
+  <div class="card-header"><h2>Comptes de la société ({{ utilisateurs|length }})</h2></div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle</th><th>État</th><th>Créé le</th><th></th></tr></thead>
+      <tbody>
+        {% for u in utilisateurs %}
+        <tr class="{{ 'inactif' if not u.actif }}">
+          <td><strong>{{ u.username }}</strong>{% if u.doit_changer %} <span class="badge badge-en_cours">mot de passe provisoire</span>{% endif %}</td>
+          <td>{{ u.nom or '—' }}</td>
+          <td>{{ {'admin': 'Administrateur', 'utilisateur': 'Utilisateur', 'lecture': 'Lecture seule'}.get(u.role, u.role) }}</td>
+          <td>{{ 'Actif' if u.actif else 'Désactivé' }}</td>
+          <td>{{ u.created_at|date_fr }}</td>
+          <td class="actions">
+            <details class="pw">
+              <summary class="btn btn-secondary btn-sm">{{ ico('cle') }} Mot de passe provisoire</summary>
+              <form method="POST" action="{{ BASE }}/plateforme/societes/{{ esp.code }}/utilisateurs/{{ u.id }}/mot-de-passe">
+                <input type="password" name="password" placeholder="Nouveau mot de passe" minlength="10" autocomplete="new-password" required>
+                <input type="password" name="confirmation" placeholder="Confirmation" minlength="10" autocomplete="new-password" required>
+                <button type="submit" class="btn btn-primary btn-sm">Réinitialiser</button>
+              </form>
+            </details>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">Aucun compte</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="max-width:860px">
+  <div class="card-header"><h2>{{ ico('plus') }} Ajouter un administrateur à cette société</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/plateforme/societes/{{ esp.code }}/admin">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Identifiant de connexion *</label>
+          <input type="text" name="username" required minlength="3" maxlength="40" pattern="[A-Za-z0-9._@\-]+" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>Nom complet</label>
+          <input type="text" name="nom" maxlength="80">
+        </div>
+        <div class="form-group">
+          <label>Mot de passe provisoire * (10 caractères min., avec lettre et chiffre)</label>
+          <input type="password" name="password" required minlength="10" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>Confirmation *</label>
+          <input type="password" name="confirmation" required minlength="10" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button type="submit" class="btn btn-success">Créer l'administrateur</button>
+      </div>
+    </form>
+    <div class="aide">
+      <div>• Les autres comptes (utilisateurs, lecture seule) se créent par l'administrateur de la société, dans son propre espace.</div>
+      <div>• Chaque intervention faite ici est inscrite dans le journal de la société, sous l'action « Plateforme ».</div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="card" style="max-width:860px;border-color:#E6C3B8">
+  <div class="card-header"><h2 style="color:var(--bad)">Supprimer définitivement cette société</h2></div>
+  <div class="card-body">
+    {% if esp.actif %}
+    <p class="muted">Pour supprimer une société, suspendez-la d'abord. La suspension est réversible ; la suppression ne l'est pas.</p>
+    {% else %}
+    <p style="line-height:1.6;margin-bottom:12px">Toutes les données de <strong>{{ esp.nom }}</strong> seront effacées : factures, clients, règlements, pièces jointes, utilisateurs et logo.
+      <strong>Cette action est irréversible.</strong> Faites d'abord une sauvegarde (<span class="code">sudo bash backup.sh</span>).</p>
+    <form method="POST" action="{{ BASE }}/plateforme/societes/{{ esp.code }}/delete" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap"
+          onsubmit="return confirm('Supprimer définitivement cette société et toutes ses données ?')">
+      <div class="form-group">
+        <label>Pour confirmer, retapez le code société : <span class="code">{{ esp.code }}</span></label>
+        <input type="text" name="confirmation" required autocomplete="off" autocapitalize="none" spellcheck="false" style="width:260px">
+      </div>
+      <button type="submit" class="btn btn-danger">{{ ico('supprimer') }} Supprimer définitivement</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

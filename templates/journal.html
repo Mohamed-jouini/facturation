@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{# Journal d'une société, ou journal de la plateforme (plateforme = True : colonne « Société ») #}
+{% set lien = BASE ~ ('/plateforme/journal' if plateforme else '/journal') %}
+{% block title %}Journal de sécurité{% endblock %}
+{% block extra_style %}
+<style>
+  .j-ok { background:#E3ECD9; color:#3F5731; } .j-mod { background:#E6E8DC; color:var(--olive); }
+  .j-bad { background:#F5E1DA; color:#7E3323; } .j-neutre { background:var(--gold-soft); color:#7A5A1E; }
+  td.det { color:var(--ink-2); overflow-wrap:anywhere; }
+</style>
+{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+  <h2 style="font-size:18px">Journal de sécurité{% if plateforme %} de la plateforme{% endif %}</h2>
+  <form method="GET" action="{{ lien }}" style="display:flex;gap:8px">
+    <input type="search" name="q" value="{{ filtre }}" placeholder="Utilisateur, action, adresse IP…" maxlength="60" style="width:260px">
+    <button type="submit" class="btn btn-primary">Filtrer</button>
+    {% if filtre %}<a href="{{ lien }}" class="btn btn-secondary">Tout afficher</a>{% endif %}
+  </form>
+</div>
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Date et heure</th><th>Utilisateur</th>{% if plateforme %}<th>Société</th>{% endif %}<th>Adresse IP</th><th>Action</th><th>Détail</th></tr></thead>
+      <tbody>
+        {% for l in lignes %}
+        {% set c = 'j-bad' if l.action in ('Connexion échouée', 'Connexion bloquée', 'Connexion refusée', 'Accès refusé', 'Refus')
+                   else 'j-ok' if l.action == 'Connexion' else 'j-mod' if l.action == 'Modification' else 'j-neutre' %}
+        <tr>
+          <td style="white-space:nowrap">{{ l.ts.astimezone().strftime('%d/%m/%Y %H:%M:%S') }}</td>
+          <td><strong>{{ l.username or '—' }}</strong></td>
+          {% if plateforme %}<td>{{ l.espace or '—' }}</td>{% endif %}
+          <td style="white-space:nowrap">{{ l.ip }}</td>
+          <td><span class="badge {{ c }}">{{ l.action }}</span></td>
+          <td class="det">{{ l.detail }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 6 if plateforme else 5 }}" class="empty">Aucune entrée</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p style="font-size:12px;color:var(--ink-2)">Les 500 entrées les plus récentes sont affichées. Le journal est conservé 400 jours ; il ne contient jamais de mot de passe.
+{% if plateforme %}Chaque société a son propre journal, visible par ses administrateurs : celui-ci ne retrace que la gestion de la plateforme.{% else %}Les interventions de l'hébergeur sur votre espace y figurent sous l'action « Plateforme ».{% endif %}</p>
+{% endblock %}

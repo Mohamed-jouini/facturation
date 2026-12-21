@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+{% set dt = DOC_TYPES[doc.type] %}
+{% set vente = dt.sens == 'vente' %}
+{% set payable = doc.type in TYPES_STATUT %}
+{% set emis = doc.type in TYPES_AUTO %}
+{% set e = etat(doc) %}
+{% block title %}{{ dt.label }} {{ doc.numero }}{% endblock %}
+{% block extra_style %}
+<style>
+  .info-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .info-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:14px 18px; }
+  .info-box h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:8px; }
+  .info-box small { display:block; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-3); margin-bottom:4px; }
+  .info-line { display:flex; gap:8px; margin-bottom:4px; font-size:13px; }
+  .info-label { font-weight:600; color:var(--ink-2); min-width:90px; }
+  .bottom { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:16px; align-items:flex-start; }
+  .total-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:12px 18px; min-width:300px; font-variant-numeric:tabular-nums; }
+  .total-row { display:flex; justify-content:space-between; gap:20px; padding:5px 0; font-size:13px; border-bottom:1px solid var(--line); }
+  .total-row.net { border-bottom:0; font-weight:700; font-size:15px; padding-top:8px; }
+  .total-row.info { color:var(--ink-2); font-size:12.5px; }
+  .total-row.fort { font-weight:700; border-bottom:0; }
+  .deux { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:16px; align-items:start; }
+  .reg-form { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; align-items:end; padding:16px 20px; border-top:1px solid var(--line); background:var(--card-2); }
+  .reg-form label { font-size:11px; display:block; margin-bottom:4px; }
+  .reg-form input, .reg-form select { width:100%; }
+  .solde { padding:14px 20px; font-variant-numeric:tabular-nums; }
+  .piece { display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid var(--line); font-size:13px; }
+  .piece .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .boite form { display:flex; flex-direction:column; gap:8px; }
+  .boite label { font-size:11px; }
+  @media(max-width:1100px){ .deux { grid-template-columns:1fr; } .reg-form { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+  @media(max-width:700px){ .info-grid { grid-template-columns:1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="entete-page">
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <a href="{{ BASE }}/documents?type={{ doc.type }}" class="btn btn-secondary btn-sm">← {{ dt.pluriel }}</a>
+    <h2>{{ dt.label }} {{ doc.numero }}</h2>
+    <span class="badge badge-{{ e[0] }}">{{ e[1] }}</span>
+    {% if doc.verrouille %}<span class="badge badge-en_cours">{{ ico('cadenas') }} Verrouillé</span>{% endif %}
+  </div>
+  <div class="actions">
+    {% if emis %}
+    <a href="{{ BASE }}/documents/{{ doc.id }}/pdf" target="_blank" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</a>
+    {% if doc.type == 'livraison' %}<a href="{{ BASE }}/documents/{{ doc.id }}/pdf?prix=1" target="_blank" class="btn btn-secondary" title="Bon de livraison avec les prix">{{ ico('imprimer') }} Avec prix</a>{% endif %}
+    {% if pdf_ok %}<a href="{{ BASE }}/documents/{{ doc.id }}/fichier.pdf" class="btn btn-secondary">{{ ico('telecharger') }} PDF</a>{% endif %}
+    {% endif %}
+
+    {% if not lecture_seule %}
+    {% if emis %}
+    <details class="pop">
+      <summary class="btn btn-secondary">{{ ico('envoyer') }} Envoyer</summary>
+      <div class="boite">
+        {% if not cabinet.smtp_host %}
+        <p class="muted" style="font-size:13px">L'envoi d'e-mails n'est pas encore configuré.
+          {% if is_admin %}<a href="{{ BASE }}/parametres#email">Le configurer</a>{% else %}Demandez-le à un administrateur.{% endif %}</p>
+        {% else %}
+        <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/envoyer">
+          <div><label>Destinataire(s)</label><input type="text" name="a" value="{{ doc.client_email or '' }}" required placeholder="adresse@exemple.tn" style="width:100%"></div>
+          <div><label>Objet</label><input type="text" name="objet" value="{{ courriel_objet }}" maxlength="200" style="width:100%"></div>
+          <div><label>Message</label><textarea name="message" rows="8" style="width:100%">{{ courriel_message }}</textarea></div>
+          {% if cabinet.email_copie %}<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="copie" checked style="width:auto"> Copie cachée à {{ cabinet.email_copie }}</label>{% endif %}
+          <div class="muted" style="font-size:11px">Le document est joint au message en PDF.</div>
+          <button type="submit" class="btn btn-primary">Envoyer</button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+
+    {% if not doc.verrouille %}
+    <a href="{{ BASE }}/documents/{{ doc.id }}/edit" class="btn btn-secondary">{{ ico('modifier') }} Modifier</a>
+    {% endif %}
+
+    {% if doc.statut != 'annule' %}
+    {% for cible in TRANSFORMATIONS.get(doc.type, ()) %}
+      {% if cible == 'achat' %}
+      <a href="{{ BASE }}/documents/new?type=achat&depuis={{ doc.id }}" class="btn btn-success">→ Facture d'achat</a>
+      {% else %}
+      <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/transformer/{{ cible }}" style="display:inline"
+            onsubmit="return confirm('Créer : {{ DOC_TYPES[cible].label|lower }} à partir de ce document ?')">
+        <button type="submit" class="btn {{ 'btn-warning' if DOC_TYPES[cible].signe < 0 else 'btn-success' }}">→ {{ DOC_TYPES[cible].label }}</button>
+      </form>
+      {% endif %}
+    {% endfor %}
+    {% endif %}
+
+    {% if doc.type == 'facture' %}
+    <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/verrouiller" style="display:inline">
+      {% if doc.verrouille %}
+        <input type="hidden" name="verrouille" value="0">
+        <button type="submit" class="btn btn-secondary">{{ ico('cadenas_ouvert') }} Déverrouiller</button>
+      {% else %}
+        <input type="hidden" name="verrouille" value="1">
+        <button type="submit" class="btn btn-secondary" onclick="return confirm('Verrouiller ? La facture ne pourra plus être modifiée ni supprimée.')">{{ ico('cadenas') }} Verrouiller</button>
+      {% endif %}
+    </form>
+    {% endif %}
+
+    {% if payable %}
+    <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/annuler" style="display:inline">
+      {% if doc.statut == 'annule' %}
+        <input type="hidden" name="annuler" value="0">
+        <button type="submit" class="btn btn-secondary">Réactiver</button>
+      {% else %}
+        <input type="hidden" name="annuler" value="1">
+        <button type="submit" class="btn btn-danger" onclick="return confirm('Annuler ce document ? Il sortira de la TVA et des impayés.')">Annuler</button>
+      {% endif %}
+    </form>
+    {% endif %}
+
+    {% if not doc.verrouille %}
+    <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/delete" style="display:inline"
+          onsubmit="return confirm('Supprimer définitivement ce document{% if pieces %} et ses pièces jointes{% endif %} ?')">
+      <button type="submit" class="btn btn-danger" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if origine or derives %}
+<div class="muted" style="font-size:13px;margin-bottom:12px">
+  {% if origine %}Créé à partir de : <a href="{{ BASE }}/documents/{{ origine.id }}">{{ DOC_TYPES[origine.type].label }} {{ origine.numero }}</a>{% endif %}
+  {% for x in derives %}{% if loop.first %}{{ ' · ' if origine }}Documents liés : {% else %}, {% endif %}<a href="{{ BASE }}/documents/{{ x.id }}">{{ DOC_TYPES[x.type].label }} {{ x.numero }}</a>{% endfor %}
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-body">
+    <div class="info-grid" style="margin-bottom:18px">
+      <div class="info-box">
+        <small>{{ 'Émetteur' if emis else 'Destinataire (nous)' }}</small>
+        <h3>{{ cabinet.raison_sociale or 'Notre société' }}</h3>
+        {% if cabinet.matricule_fiscal %}<div class="info-line"><span class="info-label">MF :</span> {{ cabinet.matricule_fiscal }}</div>{% endif %}
+        {% if cabinet.adresse %}<div class="info-line"><span class="info-label">Adresse :</span> {{ cabinet.adresse }}</div>{% endif %}
+        {% if cabinet.tel %}<div class="info-line"><span class="info-label">Tél :</span> {{ cabinet.tel }}</div>{% endif %}
+      </div>
+      <div class="info-box">
+        <small>{{ 'Client' if vente else 'Fournisseur' }}</small>
+        <h3>{{ doc.client_nom or '— non renseigné —' }}</h3>
+        {% if doc.client_mf %}<div class="info-line"><span class="info-label">MF :</span> {{ doc.client_mf }}</div>{% endif %}
+        {% if doc.client_adresse %}<div class="info-line"><span class="info-label">Adresse :</span> {{ doc.client_adresse }}</div>{% endif %}
+        {% if doc.client_tel %}<div class="info-line"><span class="info-label">Tél :</span> {{ doc.client_tel }}</div>{% endif %}
+        {% if doc.client_email %}<div class="info-line"><span class="info-label">E-mail :</span> {{ doc.client_email }}</div>{% endif %}
+        {% if doc.tiers_id %}<div class="info-line"><a href="{{ BASE }}/{{ 'clients' if vente else 'fournisseurs' }}/{{ doc.tiers_id }}/releve">Relevé de compte</a></div>{% endif %}
+      </div>
+    </div>
+
+    <div style="display:flex;gap:24px;margin-bottom:16px;flex-wrap:wrap">
+      <div class="info-line"><span class="muted">Date :</span> <strong>{{ doc.date_doc | date_fr }}</strong></div>
+      {% if payable %}<div class="info-line"><span class="muted">Échéance :</span> <strong>{{ doc.echeance_eff | date_fr }}</strong>{% if not doc.date_echeance %} <span class="muted">(délai par défaut)</span>{% endif %}</div>
+      {% elif doc.date_echeance %}<div class="info-line"><span class="muted">Échéance :</span> <strong>{{ doc.date_echeance | date_fr }}</strong></div>{% endif %}
+      <div class="info-line"><span class="muted">Exercice :</span> {{ doc.exercice }}</div>
+    </div>
+    {% if doc.notes %}<div style="background:var(--gold-soft);border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;white-space:pre-line">{{ doc.notes }}</div>{% endif %}
+
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr>
+          <th>Description</th>
+          <th class="num">Qté</th>
+          <th class="num">P.U. HT</th>
+          <th class="num">Remise</th>
+          <th class="num">TVA</th>
+          <th class="num">Total HT</th>
+          <th class="num">Total TTC</th>
+        </tr></thead>
+        <tbody>
+          {% for l in totaux.lignes %}
+          <tr>
+            <td>{{ l.description }}</td>
+            <td class="num">{{ l.quantite|nb }}</td>
+            <td class="num">{{ l.prix_unitaire|tnd }}</td>
+            <td class="num">{% if l.remise %}{{ l.remise|nb }}%{% else %}—{% endif %}</td>
+            <td class="num">{{ l.tva|nb }}%</td>
+            <td class="num" style="font-weight:600">{{ l.ht|tnd }}</td>
+            <td class="num" style="font-weight:600">{{ l.ttc|tnd }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="empty">Aucune ligne</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="bottom">
+      <div style="min-width:280px">
+        {% if totaux.par_taux %}
+        <table>
+          <thead><tr><th>Taux TVA</th><th class="num">Base HT</th><th class="num">Montant TVA</th></tr></thead>
+          <tbody>
+            {% for t in totaux.par_taux %}
+            <tr><td>{{ t.taux|nb }}%</td><td class="num">{{ t.base|tnd }}</td><td class="num">{{ t.tva|tnd }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+        {% if totaux.net_lettres %}
+        <div style="margin-top:14px;font-size:12px" class="muted">Arrêté à la somme de :</div>
+        <div style="font-weight:700">{{ totaux.net_lettres }}</div>
+        {% endif %}
+      </div>
+      <div class="total-box">
+        <div class="total-row"><span>Total HT</span><span>{{ totaux.ht|tnd }}</span></div>
+        <div class="total-row"><span>TVA</span><span>{{ totaux.tva|tnd }}</span></div>
+        <div class="total-row"><span>Total TTC</span><span>{{ totaux.ttc|tnd }}</span></div>
+        {% if totaux.timbre %}<div class="total-row"><span>Timbre fiscal</span><span>{{ totaux.timbre|tnd }}</span></div>{% endif %}
+        <div class="total-row net"><span>Net à payer</span><span>{{ totaux.net|tnd }} TND</span></div>
+        {% if totaux.rs or totaux.rs_tva %}
+        {% if totaux.rs %}<div class="total-row info"><span>Retenue à la source {{ doc.rs_taux|nb }} %</span><span>− {{ totaux.rs|tnd }}</span></div>{% endif %}
+        {% if totaux.rs_tva %}<div class="total-row info"><span>Retenue de TVA {{ doc.rs_tva_taux|nb }} %</span><span>− {{ totaux.rs_tva|tnd }}</span></div>{% endif %}
+        <div class="total-row fort"><span>{{ 'À encaisser' if vente else 'À verser' }} après retenue</span><span>{{ totaux.net_apres_retenue|tnd }} TND</span></div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="deux">
+  <div>
+    {% if payable %}
+    <div class="card" id="reglements">
+      <div class="card-header">
+        <h2>Règlements</h2>
+        <span class="muted" style="font-size:12px">{{ 'Encaissements' if vente else 'Paiements au fournisseur' }} et retenues à la source</span>
+      </div>
+      {% if reglements %}
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Date</th><th>Mode</th><th>Référence</th><th>Note</th><th class="num">Montant</th><th></th></tr></thead>
+          <tbody>
+            {% for r in reglements %}
+            <tr>
+              <td>{{ r.date_reglement|date_fr }}</td>
+              <td>{{ MODES_REGLEMENT.get(r.mode, r.mode) }}</td>
+              <td>{{ r.reference or '—' }}</td>
+              <td class="muted">{{ r.note }}</td>
+              <td class="num" style="font-weight:600">{{ r.montant|tnd }}</td>
+              <td class="actions">
+                {% if r.mode in MODES_RETENUE and not vente %}
+                <a href="{{ BASE }}/reglements/{{ r.id }}/certificat" target="_blank" class="btn btn-secondary btn-sm" title="Certificat de retenue à remettre au fournisseur">{{ ico('document') }} Certificat</a>
+                {% endif %}
+                {% if not lecture_seule %}
+                <form method="POST" action="{{ BASE }}/reglements/{{ r.id }}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce règlement ?')">
+                  <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      <div class="solde">
+        <div class="total-row"><span>Montant du document</span><span>{{ doc.total_net|tnd }}</span></div>
+        {% if doc.avoirs_net %}<div class="total-row"><span>Avoirs liés</span><span>− {{ doc.avoirs_net|tnd }}</span></div>{% endif %}
+        <div class="total-row"><span>Déjà réglé{% if doc.rs_faite or doc.rs_tva_faite %} <span class="muted">(dont retenues {{ (doc.rs_faite + doc.rs_tva_faite)|tnd }})</span>{% endif %}</span><span>− {{ doc.regle|tnd }}</span></div>
+        <div class="total-row net"><span>Reste dû</span><span>{{ doc.reste|tnd }} TND</span></div>
+        {% if doc.reste > 0.0005 and (doc.rs_restante or doc.rs_tva_restante) %}
+        <div class="total-row info" style="border-bottom:0"><span>dont retenue à la source attendue {{ (doc.rs_restante + doc.rs_tva_restante)|tnd }} — argent à {{ 'encaisser' if vente else 'verser' }}</span><span>{{ doc.net_restant|tnd }}</span></div>
+        {% endif %}
+      </div>
+      {% if doc.statut == 'en_cours' and doc.reste > 0.0005 and not lecture_seule %}
+      <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/reglements" class="reg-form">
+        <div><label>Date</label><input type="date" name="date_reglement" value="{{ today }}" required></div>
+        <div><label>Montant {{ 'encaissé' if vente else 'versé' }}</label><input type="number" name="montant" step="0.001" min="0.001" max="{{ '%.3f'|format(doc.reste) }}" value="{{ '%.3f'|format(doc.net_restant if doc.net_restant > 0.0005 else doc.reste) }}" required></div>
+        <div><label>Mode</label>
+          <select name="mode">
+            {% for k, lab in MODES_REGLEMENT.items() %}<option value="{{ k }}">{{ lab }}</option>{% endfor %}
+          </select>
+        </div>
+        <div><label>Référence (n° de chèque, de certificat…)</label><input type="text" name="reference" maxlength="60"></div>
+        <div style="grid-column:span 2"><label>Note</label><input type="text" name="note" maxlength="200"></div>
+        <div style="grid-column:span 2;display:flex;gap:12px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
+          {% if doc.rs_restante or doc.rs_tva_restante %}
+          <label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12px"><input type="checkbox" name="avec_retenue" checked style="width:auto"> Constater aussi la retenue à la source</label>
+          {% endif %}
+          <button type="submit" class="btn btn-primary">Enregistrer le règlement</button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if envois or (doc.type == 'facture' and doc.statut == 'en_cours' and doc.net_restant > 0.0005) %}
+    <div class="card">
+      <div class="card-header">
+        <h2>E-mails</h2>
+        {% if doc.type == 'facture' and doc.statut == 'en_cours' and doc.net_restant > 0.0005 and cabinet.smtp_host and not lecture_seule %}
+        <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/relancer" onsubmit="return confirm('Envoyer maintenant une relance de paiement au client ?')">
+          <button type="submit" class="btn btn-warning btn-sm">Relancer le client</button>
+        </form>
+        {% endif %}
+      </div>
+      {% if envois %}
+      <table>
+        <tbody>
+          {% for x in envois %}
+          <tr>
+            <td style="white-space:nowrap">{{ x.created_at.astimezone().strftime('%d/%m/%Y %H:%M') }}</td>
+            <td><span class="badge {{ 'badge-paye' if x.ok else 'badge-annule' }}">{{ ('Relance' if x.genre == 'relance' else 'Envoi') if x.ok else 'Échec' }}</span></td>
+            <td>{{ x.destinataire }}{% if not x.ok %}<div class="muted" style="font-size:12px">{{ x.erreur }}</div>{% endif %}</td>
+            <td class="muted">{{ x.envoye_par }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="card-body muted" style="font-size:13px">Aucun e-mail envoyé pour ce document.</div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card" id="pieces">
+    <div class="card-header"><h2>Pièces jointes</h2><span class="muted" style="font-size:12px">{{ pieces|length }}</span></div>
+    {% for p in pieces %}
+    <div class="piece">
+      <span>{{ ico('document' if p.mime == 'application/pdf' else 'image') }}</span>
+      <a class="n" href="{{ BASE }}/pieces/{{ p.id }}" target="_blank" title="{{ p.nom }}">{{ p.nom }}</a>
+      <span class="muted" style="font-size:12px;white-space:nowrap">{{ p.taille|taille }}</span>
+      <a href="{{ BASE }}/pieces/{{ p.id }}?dl=1" class="btn btn-secondary btn-sm" title="Télécharger" aria-label="Télécharger">{{ ico('telecharger') }}</a>
+      {% if not lecture_seule %}
+      <form method="POST" action="{{ BASE }}/pieces/{{ p.id }}/delete" onsubmit="return confirm('Supprimer cette pièce jointe ?')">
+        <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="card-body muted" style="font-size:13px">{{ 'Joignez ici la facture du fournisseur numérisée (PDF ou photo).' if not vente else 'Aucune pièce jointe (bon signé, commande du client…).' }}</div>
+    {% endfor %}
+    {% if not lecture_seule %}
+    <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/pieces" enctype="multipart/form-data" style="padding:14px 20px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--card-2)">
+      <input type="file" name="pieces" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,application/pdf,image/*" style="flex:1;min-width:0">
+      <button type="submit" class="btn btn-primary btn-sm">Joindre</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Utilisateurs{% endblock %}
+{% block extra_style %}
+<style>
+  .u-form { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .u-form input[type=text] { width:170px; }
+  details.pw { display:inline-block; position:relative; }
+  details.pw summary { list-style:none; cursor:pointer; }
+  details.pw summary::-webkit-details-marker { display:none; }
+  details.pw form { position:absolute; right:0; top:34px; z-index:50; background:#fff; border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 14px 36px rgba(72,64,54,.18); padding:14px; display:flex; flex-direction:column; gap:8px; width:260px; }
+  .inactif td { opacity:.55; }
+  .inactif td.actions { opacity:1; }
+  .roles { font-size:12px; color:var(--text-2); line-height:1.8; margin-top:14px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<h2 style="font-size:18px;color:var(--blue-3);margin-bottom:16px">{{ ico('utilisateurs') }} Utilisateurs <span style="font-size:13px;color:#8C867E">({{ utilisateurs|length }})</span></h2>
+
+<div class="card">
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Identifiant</th><th>Nom, rôle et état</th><th>Créé le</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for u in utilisateurs %}
+        {% set moi = u.id == user.id %}
+        <tr class="{{ 'inactif' if not u.actif }}">
+          <td><strong>{{ u.username }}</strong>{% if moi %} <span class="badge badge-valide">vous</span>{% endif %}{% if u.doit_changer %} <span class="badge badge-en_cours" title="Devra choisir un nouveau mot de passe à sa prochaine connexion">mot de passe provisoire</span>{% endif %}</td>
+          <td>
+            <form method="POST" action="{{ BASE }}/utilisateurs/{{ u.id }}/edit" class="u-form">
+              <input type="text" name="nom" value="{{ u.nom }}" placeholder="Nom complet" maxlength="80">
+              <select name="role" {% if moi %}title="Vous ne pouvez pas changer votre propre rôle"{% endif %}>
+                {% for k, lab in ROLES.items() %}
+                <option value="{{ k }}" {% if k == u.role %}selected{% endif %} {% if moi and k != 'admin' %}disabled{% endif %}>{{ lab.split(' — ')[0] }}</option>
+                {% endfor %}
+              </select>
+              <select name="actif">
+                <option value="1" {% if u.actif %}selected{% endif %}>Actif</option>
+                <option value="0" {% if not u.actif %}selected{% endif %} {% if moi %}disabled{% endif %}>Désactivé</option>
+              </select>
+              <button type="submit" class="btn btn-info btn-sm">{{ ico('valider') }} Enregistrer</button>
+            </form>
+          </td>
+          <td>{{ u.created_at|date_fr }}</td>
+          <td class="actions">
+            <details class="pw">
+              <summary class="btn btn-secondary btn-sm">{{ ico('cle') }} Mot de passe</summary>
+              <form method="POST" action="{{ BASE }}/utilisateurs/{{ u.id }}/mot-de-passe">
+                <input type="password" name="password" placeholder="Nouveau mot de passe" minlength="10" autocomplete="new-password" required>
+                <input type="password" name="confirmation" placeholder="Confirmation" minlength="10" autocomplete="new-password" required>
+                <button type="submit" class="btn btn-primary btn-sm">Réinitialiser</button>
+              </form>
+            </details>
+            {% if not moi %}
+            <form method="POST" action="{{ BASE }}/utilisateurs/{{ u.id }}/delete" style="display:inline"
+                  onsubmit="return confirm('Supprimer définitivement cet utilisateur ?')">
+              <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="max-width:860px">
+  <div class="card-header"><h2>{{ ico('plus') }} Nouvel utilisateur</h2></div>
+  <div class="card-body">
+    <form method="POST" action="{{ BASE }}/utilisateurs/new">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Identifiant de connexion *</label>
+          <input type="text" name="username" required minlength="3" maxlength="40" pattern="[A-Za-z0-9._@\-]+" autocomplete="off" placeholder="ex : sami.comptable">
+        </div>
+        <div class="form-group">
+          <label>Nom complet</label>
+          <input type="text" name="nom" maxlength="80">
+        </div>
+        <div class="form-group full">
+          <label>Rôle *</label>
+          <select name="role" required>
+            {% for k, lab in ROLES.items() %}
+            <option value="{{ k }}" {% if k == 'utilisateur' %}selected{% endif %}>{{ lab }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Mot de passe * (10 caractères min., avec lettre et chiffre)</label>
+          <input type="password" name="password" required minlength="10" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>Confirmation *</label>
+          <input type="password" name="confirmation" required minlength="10" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button type="submit" class="btn btn-success">Créer l'utilisateur</button>
+      </div>
+    </form>
+    <div class="roles">
+      {% for k, lab in ROLES.items() %}<div>• {{ lab }}</div>{% endfor %}
+      <div>Un compte désactivé ne peut plus se connecter ; sa session en cours est coupée immédiatement.</div>
+      <div>Le mot de passe que vous saisissez ici est provisoire : la personne devra le changer à sa première connexion.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

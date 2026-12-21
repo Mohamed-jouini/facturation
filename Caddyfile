@@ -10,6 +10,9 @@
 }
 
 {$SITE} {
+	# Vide, ou « tls internal » (variable TLS de .env) : certificat interne, quand un autre proxy
+	# placé devant porte le vrai certificat et joint ce serveur en HTTPS
+	{$TLS}
 	encode gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"

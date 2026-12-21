@@ -94,6 +94,8 @@ services:
       DOMAIN: ${DOMAIN:?DOMAIN manquant dans .env}
       # Par défaut le domaine (HTTPS automatique) ; « http://domaine » derrière un autre proxy
       SITE: ${SITE:-${DOMAIN}}
+      # « tls internal » : HTTPS avec un certificat interne, derrière un proxy qui porte le vrai
+      TLS: ${TLS:-}
     ports:
       - "80:80"
       - "443:443"

@@ -1,5 +1,15 @@
-# HTTPS automatique (Let's Encrypt) pour le domaine défini dans .env ; HTTP est redirigé vers HTTPS
-{$DOMAIN} {
+# Adresse servie : variable SITE de .env.
+#   - sans SITE : le domaine, avec HTTPS automatique (Let's Encrypt) et redirection de HTTP vers HTTPS ;
+#   - SITE=http://domaine : quand un autre proxy, placé devant ce serveur, s'occupe déjà du HTTPS
+#     (sinon les deux se renvoient la requête sans fin : « trop de redirections »).
+{
+	# Un proxy du réseau privé placé devant est cru sur l'adresse réelle du visiteur
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+{$SITE} {
 	encode gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"

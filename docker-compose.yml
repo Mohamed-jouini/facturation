@@ -92,6 +92,8 @@ services:
       - app
     environment:
       DOMAIN: ${DOMAIN:?DOMAIN manquant dans .env}
+      # Par défaut le domaine (HTTPS automatique) ; « http://domaine » derrière un autre proxy
+      SITE: ${SITE:-${DOMAIN}}
     ports:
       - "80:80"
       - "443:443"

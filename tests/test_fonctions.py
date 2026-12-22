@@ -198,6 +198,11 @@ check('liste filtrée « en retard »', b.doc(e1)['numero'] in t and b.doc(e2)['
 t = c.get('/').text
 check('tableau de bord : 1 506.000 à encaisser', '1 506.000' in t and '3 facture(s) client non soldée(s)' in t)
 check('échéancier fournisseurs vide', 'Aucune facture fournisseur à payer' in c.get('/echeancier?sens=achat').text)
+texte = lambda url: ' '.join(c.get(url).text.replace('&#39;', "'").split())   # noqa: E731  (texte lisible, espaces réduits)
+t = texte('/echeancier?sens=achat')
+check("échéancier vide : il dit pourquoi — factures soldées — et mène aux factures payées",
+      "1 facture d'achat est soldée : il ne reste rien à payer." in t and 'href="/documents?type=achat&statut=paye&exercice="' in t
+      and 'payée comptant' not in t and 'supprimez le règlement' in t, t[t.find('Aucune facture'):][:400])
 
 # Relevé de Gamma : 1191 + 120 − 20 − 50 + 215 = 1456
 ouverture, mouv = contexte(vues_reglements.mouvements_tiers, GAMMA, J - timedelta(days=10), J)
@@ -236,6 +241,9 @@ r = post(c, f'/documents/{a2}/edit', {'type': 'achat', 'client_id': BETA, 'exerc
 check('modification sous le montant réglé : alerte', 'les règlements dépassent' in message(c, r))
 post(c, f'/documents/{a2}/edit', {'type': 'achat', 'client_id': BETA, 'exercice': AN, 'date_doc': jour(0), 'numero': 'FB-101', 'rs_taux': '1',
                                   'desc_0': 'Câbles', 'qte_0': '1', 'pu_0': '1000', 'tva_0': '19'})
+t = texte('/echeancier?sens=achat')
+check("échéancier vide : une facture « payée comptant » dès la saisie est signalée comme telle",
+      "2 factures d'achat sont soldées, dont 1 enregistrée « payée comptant » dès la saisie" in t, t[t.find('Aucune facture'):][:400])
 
 # ═══ 3. EXPORTS ═══
 du, au = jour(-200), jour(0)

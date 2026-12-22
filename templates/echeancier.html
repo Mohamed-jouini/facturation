@@ -14,6 +14,7 @@
   td.doc, td.jour { white-space:nowrap; }
   @media(min-width:1650px){ .deux { grid-template-columns:minmax(0,2.4fr) minmax(0,1fr); gap:16px; } }
   @media(max-width:1100px){ .tranches { grid-template-columns:repeat(2, 1fr); } }
+  .vide-explication { max-width:560px; margin:10px auto 0; font-size:12.5px; line-height:1.55; color:var(--ink-2); }
 </style>
 {% endblock %}
 {% block content %}
@@ -64,7 +65,22 @@
             <td class="num" style="font-weight:700">{{ d.reste|tnd }}{% if d.rs_restante or d.rs_tva_restante %}<div class="muted" style="font-weight:400;font-size:11px" title="Retenue à la source attendue">dont retenue {{ (d.rs_restante + d.rs_tva_restante)|tnd }}</div>{% endif %}</td>
           </tr>
           {% else %}
-          <tr><td colspan="8" class="empty">{{ 'Aucune facture client en attente de règlement.' if vente else 'Aucune facture fournisseur à payer.' }}</td></tr>
+          <tr><td colspan="8" class="empty">
+            {{ 'Aucune facture client en attente de règlement.' if vente else 'Aucune facture fournisseur à payer.' }}
+            {# Pourquoi la page est vide : les factures sont toutes soldées (l'échéancier ne montre que ce qui reste dû) #}
+            {% if soldees and soldees.n %}
+            <div class="vide-explication">
+              {% set mot = 'facture de vente' if vente else "facture d'achat" %}
+              {{ soldees.n }} {{ mot if soldees.n == 1 else mot.replace('facture', 'factures') }}
+              {{ 'est soldée' if soldees.n == 1 else 'sont soldées' }}{% if soldees.comptant %}, dont {{ soldees.comptant }}
+              {{ 'enregistrée' if soldees.comptant == 1 else 'enregistrées' }} « payée comptant » dès la saisie{% endif %} :
+              il ne reste rien à {{ 'encaisser' if vente else 'payer' }}.
+              <a href="{{ BASE }}/documents?type={{ 'facture' if vente else 'achat' }}&statut=paye&exercice=">Voir les factures payées</a>
+              <div class="muted" style="margin-top:6px">Si {{ 'un client' if vente else 'vous' }} n'{{ 'a' if vente else 'avez' }} pas encore payé, supprimez le règlement
+                depuis la fiche de la facture : elle apparaîtra ici avec son échéance et son retard.</div>
+            </div>
+            {% endif %}
+          </td></tr>
           {% endfor %}
         </tbody>
         {% if docs %}<tfoot><tr><td colspan="7">Total</td><td class="num">{{ total|tnd }}</td></tr></tfoot>{% endif %}

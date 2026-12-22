@@ -35,7 +35,10 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   La facture passe à « Payé » quand le reste dû est nul, « Partiel » ou « En retard » sinon.
 - L'**échéance** est celle saisie, sinon la date de la facture + le délai de paiement par défaut
   (Paramètres, 30 jours au départ).
-- « Payé comptant » à la saisie enregistre le règlement complet dans la foulée.
+- « Payé comptant » à la saisie enregistre le règlement complet dans la foulée : la facture est
+  alors soldée et n'apparaît pas dans l'échéancier, qui ne montre que ce qui reste dû. Quand il est
+  vide, l'échéancier dit combien de factures sont soldées (dont « payées comptant ») et mène à elles ;
+  si un client n'a pas encore payé, supprimer le règlement sur la fiche de la facture la fait revenir.
 - Une facture qui porte des règlements ne peut être ni supprimée ni annulée : supprimez d'abord
   les règlements, ou créez un avoir.
 

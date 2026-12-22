@@ -135,7 +135,14 @@ def echeancier():
         if d['jours'] > 0:
             t['retard'] += d['reste']
     total = round(sum(totaux.values()), 3)
-    return render_template('echeancier.html', sens=sens, docs=docs, tranches=TRANCHES,
+    # Rien à encaisser : on dit pourquoi, pour que la page vide ne passe pas pour une panne — combien de factures
+    # sont soldées, et combien l'ont été dès leur saisie (« Payé comptant »), cause fréquente de surprise.
+    soldees = None if docs else one("""
+        SELECT COUNT(*) AS n,
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM reglements r WHERE r.document_id = d.id
+                                              AND r.note = 'Payé comptant')) AS comptant
+        FROM documents d WHERE d.type=%s AND d.statut='paye'""", ('achat' if sens == 'achat' else 'facture',))
+    return render_template('echeancier.html', sens=sens, docs=docs, tranches=TRANCHES, soldees=soldees,
                            totaux={k: round(v, 3) for k, v in totaux.items()}, total=total,
                            en_retard=round(total - totaux['non_echu'], 3),
                            par_tiers=sorted(par_tiers.values(), key=lambda t: -t['reste']),

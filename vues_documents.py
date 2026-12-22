@@ -15,9 +15,9 @@ from flask import abort, flash, g, jsonify, render_template, request, send_file
 import courriel
 import fichiers
 import pdf
-from app import (APP_NAME, BASE_PATH, DOC_TYPES, ETATS, MODES_REGLEMENT,
-                 MODES_RETENUE, NUM_FORMATS, TRANSFORMATIONS, TYPES_AUTO, TYPES_STATUT, app, date_fr,
-                 dossier_logos, exercice_courant, get_rs_options, get_societe, get_tva_options, go, nb,
+from app import (APP_NAME, DOC_TYPES, ETATS, MODES_REGLEMENT,
+                 MODES_RETENUE, NUM_FORMATS, RE_LOGO, TRANSFORMATIONS, TYPES_AUTO, TYPES_STATUT, app, date_fr,
+                 dossier_logos, exercice_courant, get_rs_options, get_societe, get_tva_options, go, logo_pret, nb,
                  one, q, rows, tnd, to_date, to_exercice, to_num)
 from montant_lettres import montant_en_lettres
 
@@ -603,7 +603,10 @@ def document_transformer(did, cible):
 def _impression(doc, sans_prix=None):
     if sans_prix is None:
         sans_prix = doc['type'] == 'livraison'
-    return {'doc': doc, 'totaux': load_totaux(doc), 'cabinet': get_societe(), 'sans_prix': sans_prix}
+    societe = get_societe()
+    # logo_pret : le logo est repris en bas de page (à la place du nom) seulement s'il a été préparé — voir logo.py
+    return {'doc': doc, 'totaux': load_totaux(doc), 'cabinet': societe, 'sans_prix': sans_prix,
+            'logo_pret': logo_pret(societe['logo_url'])}
 
 
 @app.route('/documents/<int:did>/pdf')
@@ -620,15 +623,15 @@ def logo_inline():
     url = get_societe()['logo_url'] or ''
     if url.startswith('https://'):
         return url
-    m = re.fullmatch(re.escape(BASE_PATH) + r'/logo/(logo\.(png|jpg|gif|webp))(\?v=\d+)?', url)
+    m = RE_LOGO.fullmatch(url)
     if not m:
         return ''
     try:
-        with open(os.path.join(dossier_logos(), m.group(1)), 'rb') as f:
+        with open(os.path.join(dossier_logos(), m.group('fichier')), 'rb') as f:
             data = f.read()
     except OSError:
         return ''
-    mime = {'png': 'image/png', 'jpg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp'}[m.group(2)]
+    mime = {'png': 'image/png', 'jpg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp'}[m.group('ext')]
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 

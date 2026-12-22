@@ -89,11 +89,13 @@ def image_png(largeur, hauteur, rvba):
 LOGO = image_png(480, 96, (221, 187, 124, 255))
 LOGO_INTEGRE = 'data:image/png;base64,' + base64.b64encode(LOGO).decode()
 r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(LOGO), 'logo.png')}, content_type='multipart/form-data')
-integrer_logo = lambda page: re.sub(r'src="/logo/logo\.png\?v=\d+"', f'src="{LOGO_INTEGRE}"', page)   # noqa: E731
+integrer_logo = lambda page: re.sub(r'src="/logo/logo\.png\?v=\d+p?"', f'src="{LOGO_INTEGRE}"', page)   # noqa: E731
 pf = b.plateforme()
 anonyme = A.app.test_client()
 check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1
       and r.status_code == 200 and b.one("SELECT logo_url u FROM societe")['u'].startswith('/logo/logo.png'))
+check("logo envoyé sans préparation : le logiciel l'a vérifié lui-même et le tient pour prêt (adresse marquée « p »)",
+      re.fullmatch(r'/logo/logo\.png\?v=\d+p', b.one("SELECT logo_url u FROM societe")['u']) is not None, b.one("SELECT logo_url u FROM societe")['u'])
 
 # ═══ Les écrans à mesurer ═══
 SOCIETE = ['/', '/documents?type=facture', '/documents?type=devis', '/documents?type=achat', f'/documents/{FA}', f'/documents/{FA}/edit',
@@ -242,7 +244,7 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
     // 4. Une très grande image : ramenée à 1200 px de côté
     var g1 = await preparerLogo(dessiner(3000, 600, '#B8914F', 0, 0, 1, 1, '#B8914F'), false);
     r.grande = { origine: g1.origine, taille: [g1.largeur, g1.hauteur] };
-    // 5. Le parcours à l'écran : fichier choisi → aperçu sur fond noir → envoi de l'image préparée
+    // 5. Le parcours à l'écran : fichier choisi → aperçu sur fond olive → envoi de l'image préparée
     var fichier = new File([await (await fetch(marges)).blob()], 'mon logo.png', { type: 'image/png' });
     var choix = new DataTransfer(); choix.items.add(fichier);
     d.getElementById('logoFile').files = choix.files;
@@ -254,18 +256,19 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
     r.hors = releve().n;                                   // aperçu affiché : rien ne dépasse d'un écran de téléphone
     var envoi = null;
     window.fetch = async function (adresse, o) {
-      envoi = { adresse: adresse, methode: o.method, fichier: o.body.get('logo_file') };
+      envoi = { adresse: adresse, methode: o.method, fichier: o.body.get('logo_file'), prepare: o.body.get('prepare') };
       return { json: async function () { return { ok: false, error: 'essai' }; } };
     };
     window.alert = function (texte) { r.alerte = texte; };
     await uploadLogo();
     var recu = await createImageBitmap(envoi.fichier);
-    r.envoi = { adresse: envoi.adresse, methode: envoi.methode, nom: envoi.fichier.name, type: envoi.fichier.type, taille: [recu.width, recu.height] };
+    r.envoi = { adresse: envoi.adresse, methode: envoi.methode, nom: envoi.fichier.name, type: envoi.fichier.type, taille: [recu.width, recu.height],
+                prepare: envoi.prepare };
     // Case décochée : le logo part recadré, dans ses couleurs d'origine
     d.getElementById('logoClair').checked = false;
     logoEnCours = apercuLogo(false); await logoEnCours;
     r.decoche = { clair: logoPret.clair, taille: [logoPret.largeur, logoPret.hauteur], couleurs: point(logoPret.toile, 100, 20) };
-    // Logo actuel : montré sur le noir de l'en-tête, à la même proportion (80 × 24 mm)
+    // Logo actuel : montré sur l'olive de l'en-tête, à la même proportion (80 × 24 mm)
     var actuel = d.querySelector('.apercu-logo img:not(#logoApercu)');
     r.actuel = { taille: [actuel.getBoundingClientRect().width, actuel.getBoundingClientRect().height],
                  fond: getComputedStyle(actuel.parentElement).backgroundColor, retirer: !!d.querySelector('button[onclick^="retirerLogo"]') };
@@ -273,23 +276,75 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
   noter(r);
 })();</script>"""
 
-# Facture imprimable : dans l'en-tête, le logo seul, toujours à la même place (80 × 24 mm, à 17 mm du bord)
+# Facture imprimable : le logo seul dans l'en-tête, toujours à la même place (80 × 24 mm, à 17 mm du bord), et de même
+# en bas de page (40 × 9 mm au plus, dans le coin droit) ; les plages sombres en olive.
 IMPRESSION = '<script>(function () {' + RELEVE + r"""
   setTimeout(function () {
     var d = document, img = d.querySelector('.marque img'), z = img.getBoundingClientRect(), mm = 96 / 25.4;
     var feuille = d.querySelector('.page').getBoundingClientRect(), s = getComputedStyle(img);
+    var pied = d.querySelector('.pied .d'), bas = pied.querySelector('img'), zb = bas ? bas.getBoundingClientRect() : null;
+    var vague = d.querySelector('.pied > svg').getBoundingClientRect();
     noter({ largeur: Math.round(z.width / mm), hauteur: Math.round(z.height / mm), gauche: Math.round((z.left - feuille.left) / mm),
             haut: Math.round((z.top - feuille.top) / mm), ajustement: s.objectFit, position: s.objectPosition,
             textes: d.querySelectorAll('.marque .nom, .marque .sous').length, image: [img.naturalWidth, img.naturalHeight],
-            pied: d.querySelector('.pied .d').textContent.replace(/\s+/g, ' ').trim().slice(0, 40) });
+            pied: pied.textContent.replace(/\s+/g, ' ').trim(),
+            logoBas: zb ? { taille: [Math.round(zb.width / mm), Math.round(zb.height / mm)], droite: Math.round((feuille.right - zb.right) / mm),
+                            sousLeBas: Math.round((vague.bottom - zb.bottom) / mm * 10) / 10, position: getComputedStyle(bas).objectPosition,
+                            image: [bas.naturalWidth, bas.naturalHeight], adresseAGauche: pied.querySelector('.adr').getBoundingClientRect().right <= zb.left } : null,
+            olive: [getComputedStyle(d.querySelector('.lignes thead tr:not(.esp) th')).backgroundColor,
+                    getComputedStyle(d.querySelector('.totaux .net')).backgroundColor, getComputedStyle(d.querySelector('.titre')).color,
+                    getComputedStyle(d.querySelector('.btn-print')).backgroundColor],
+            vagues: [d.querySelector('.tete svg path:last-of-type').getAttribute('fill'), d.querySelector('.pied > svg path:last-of-type').getAttribute('fill')],
+            identite: d.querySelector('.gauche .kv').textContent.replace(/\s+/g, ' ').trim().slice(0, 60) });
   }, 400);
 })();</script>"""
+
+# Lecture des fichiers PNG : le navigateur sert d'arbitre. Il lit les fichiers d'essai fabriqués à la main (un par
+# filtre de ligne), le fichier écrit par logo.py et un logo préparé par logo.py ; puis il écrit lui-même un PNG,
+# que logo.py devra relire à l'identique.
+import logo as preparation  # noqa: E402
+from outils import motif, png_essai  # noqa: E402
+
+PL, PH = 12, 10
+_rvb = motif(PL * PH * 3, 7)
+OPAQUE = b''.join(_rvb[3 * i:3 * i + 3] + b'\xff' for i in range(PL * PH))             # couleurs quelconques, toutes opaques
+A_ECRIRE = bytes(PL * 4) + OPAQUE[PL * 4:]                                              # la même image, première ligne vide
+_lignes = [OPAQUE[y * PL * 4:(y + 1) * PL * 4] for y in range(PH)]
+FICHIERS_PNG = {f'filtre {f}': png_essai(PL, PH, 6, 8, _lignes, (f,)) for f in range(5)}
+FICHIERS_PNG['filtres mêlés'] = png_essai(PL, PH, 6, 8, _lignes, (4, 0, 3, 1, 2))
+FICHIERS_PNG['écrit par logo.py'] = preparation.ecrire_png(PL, PH, OPAQUE)
+_marges = [bytes(24 * 4)] * 4 + [bytes(5 * 4) + bytes((30, 79, 163, 255)) * 9 + bytes(10 * 4)] * 3 + [bytes(24 * 4)] * 5   # 24 × 12
+FICHIERS_PNG['préparé par logo.py'] = preparation.preparer(png_essai(24, 12, 6, 8, _marges, (1, 4)))['png']
+PNG_ESSAI = '<script>(async function () {' + RELEVE + (r"""
+  var r = { lus: {} }, fichiers = %s, couleurs = %s, L = %d, H = %d;
+  function lire(adresse) {
+    return new Promise(function (ok, echec) {
+      var image = new Image();
+      image.onload = function () {
+        var c = document.createElement('canvas'); c.width = image.naturalWidth; c.height = image.naturalHeight;
+        var g = c.getContext('2d'); g.drawImage(image, 0, 0);
+        ok([c.width, c.height, Array.prototype.slice.call(g.getImageData(0, 0, c.width, c.height).data)]);
+      };
+      image.onerror = function () { echec(new Error('image refusée par le navigateur')); };
+      image.src = adresse;
+    });
+  }
+  try {
+    for (var nom in fichiers) { r.lus[nom] = await lire(fichiers[nom]); }
+    var c = document.createElement('canvas'); c.width = L; c.height = H;
+    var g = c.getContext('2d'), image = g.createImageData(L, H);
+    image.data.set(couleurs); g.putImageData(image, 0, 0);
+    r.ecrit = c.toDataURL('image/png');
+  } catch (e) { r.erreur = String(e && e.stack || e); }
+  noter(r);
+})();</script>""" % (json.dumps({nom: 'data:image/png;base64,' + base64.b64encode(f).decode() for nom, f in FICHIERS_PNG.items()}),
+                     json.dumps(list(A_ECRIRE)), PL, PH))
 
 # nom de l'essai : (page, script ajouté à la fin, largeur et hauteur du cadre)
 ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?type=facture'], LIGNE, 380, 560),
           'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
           'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
-          'imprime': (IMPRIME, IMPRESSION, 900, 700)}
+          'imprime': (IMPRIME, IMPRESSION, 900, 700), 'png': (pages['/compte'], PNG_ESSAI, 380, 200)}
 
 
 # ═══ Une seule page, ouverte une seule fois par le navigateur ═══
@@ -449,24 +504,53 @@ check("logo : une image à fond plein est recadrée à son dessin, jamais repass
 x = e.get('grande') or {}
 check('logo : une très grande image est ramenée à 1200 px de côté', x.get('origine') == [1200, 240] and x.get('taille') == [1200, 240], x)
 x = e.get('ecran') or {}
-check("logo : le fichier choisi est montré sur fond noir, case « en clair » cochée d'office pour un logo foncé",
+OLIVE = 'rgb(58, 64, 48)'               # #3A4030 : l'olive du logiciel, celui des documents
+check("logo : le fichier choisi est montré sur fond olive, case « en clair » cochée d'office pour un logo foncé",
       x.get('visible') is True and x.get('coche') is True and 'Marges vides retirées' in x.get('info', '') and 'foncé' in x.get('conseil', '')
-      and x.get('apercu') == 'data:image/png;base64,' and x.get('ligne') == 'flex' and x.get('fond') == 'rgb(21, 20, 19)' and e.get('hors') == 0, (x, e.get('hors')))
+      and x.get('apercu') == 'data:image/png;base64,' and x.get('ligne') == 'flex' and x.get('fond') == OLIVE and e.get('hors') == 0, (x, e.get('hors')))
 x = e.get('envoi') or {}
-check("logo : c'est l'image préparée qui est envoyée (PNG recadré), à la bonne adresse",
+check("logo : c'est l'image préparée qui est envoyée (PNG recadré), à la bonne adresse, et annoncée comme telle",
       x.get('adresse') == '/upload-logo' and x.get('methode') == 'POST' and x.get('nom') == 'logo.png' and x.get('type') == 'image/png'
-      and x.get('taille') == [200, 40] and 'essai' in e.get('alerte', ''), (x, e.get('alerte')))
+      and x.get('taille') == [200, 40] and x.get('prepare') == '1' and 'essai' in e.get('alerte', ''), (x, e.get('alerte')))
 x = e.get('decoche') or {}
 check('logo : case décochée, il part recadré dans ses couleurs',
       x.get('clair') is False and x.get('taille') == [200, 40] and x.get('couleurs') == [30, 79, 163, 255], x)
 x = e.get('actuel') or {}
-check("logo : le logo en place est montré sur le noir de l'en-tête, avec le bouton pour le retirer",
-      x.get('taille') == [220, 66] and x.get('fond') == 'rgb(21, 20, 19)' and x.get('retirer') is True, x)
+check("logo : le logo en place est montré sur l'olive de l'en-tête, avec le bouton pour le retirer",
+      x.get('taille') == [220, 66] and x.get('fond') == OLIVE and x.get('retirer') is True, x)
 
 e = mesures.get('essai|imprime') or {}
 check("document imprimé : le logo seul dans l'en-tête, sans le nom dessous, à sa place (80 × 24 mm à 17 mm du bord)",
       e.get('largeur') == 80 and e.get('hauteur') == 24 and e.get('gauche') == 17 and e.get('haut') == 9 and e.get('textes') == 0
       and e.get('ajustement') == 'contain' and e.get('position') == '0% 50%' and e.get('image') == [480, 96], e)
-check('document imprimé : le nom de la société reste en bas de page', e.get('pied', '').startswith('Société Tunisienne de Distribution'), e.get('pied'))
+x = e.get('logoBas') or {}
+check('document imprimé : en bas aussi le logo remplace le nom — coin droit, 40 × 9 mm au plus, adresse à sa gauche',
+      x.get('taille') == [40, 9] and x.get('droite') == 17 and x.get('sousLeBas') == 3.5 and x.get('position') == '100% 100%'
+      and x.get('image') == [480, 96] and x.get('adresseAGauche') is True
+      and 'Société Tunisienne' not in e.get('pied', 'Société Tunisienne') and e.get('pied', '').startswith('12 rue du Lac'), (x, e.get('pied')))
+check('document imprimé : le nom de la société reste écrit en toutes lettres (informations de paiement)',
+      e.get('identite', '').startswith('Raison sociale') and 'Société Tunisienne de Distribution' in e.get('identite', ''), e.get('identite'))
+check("document imprimé : l'olive du logiciel remplace le noir (titres du tableau, net à payer, titre, vagues, bouton)",
+      e.get('olive') == [OLIVE] * 4 and e.get('vagues') == ['#3A4030', '#3A4030'], (e.get('olive'), e.get('vagues')))
+sans_noir = [f for f in ('document_pdf.html', 'certificat.html', 'parametres.html')
+             if '#151413' in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'templates', f), encoding='utf-8').read()]
+check("documents : plus aucune trace de l'ancien noir dans les gabarits", sans_noir == [], sans_noir)
+
+# ═══ Fichiers PNG : le navigateur et logo.py lisent et écrivent la même chose ═══
+e = mesures.get('essai|png') or {}
+lus = e.get('lus') or {}
+faux = [nom for nom in FICHIERS_PNG if nom != 'préparé par logo.py' and lus.get(nom) != [PL, PH, list(OPAQUE)]]
+check("PNG : le navigateur lit les fichiers d'essai comme prévu — un par filtre de ligne, et celui écrit par logo.py",
+      'erreur' not in e and len(lus) == len(FICHIERS_PNG) and faux == [], (e.get('erreur'), faux))
+check('PNG : un logo préparé par logo.py (recadré 24 × 12 → 9 × 3, passé en clair) est lu tel quel par le navigateur',
+      lus.get('préparé par logo.py') == [9, 3, list(bytes(preparation.CLAIR) + b'\xff') * 27], lus.get('préparé par logo.py'))
+ecrit = base64.b64decode((e.get('ecrit') or 'x,').split(',', 1)[1])
+try:
+    relu = preparation.lire_png(ecrit)
+    filtres = sorted(set(zlib.decompress(b''.join(re.findall(rb'....IDAT(.*?)....(?=....IEND|....IDAT)', ecrit, re.S)))[0::PL * 4 + 1]))
+except Exception as erreur:                               # noqa: BLE001
+    relu, filtres = repr(erreur), None
+check("PNG : logo.py relit à l'identique un fichier écrit par le navigateur", relu == (PL, PH, bytearray(A_ECRIRE)), relu if isinstance(relu, str) else relu[:2])
+print('   filtres de ligne employés par le navigateur dans ce fichier :', filtres)
 
 b.fin()

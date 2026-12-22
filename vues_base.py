@@ -1,7 +1,6 @@
 """Tableau de bord, paramètres, clients et fournisseurs, catalogue d'articles, exercices."""
 import os
 import re
-import time
 from calendar import monthrange
 from datetime import date
 
@@ -9,9 +8,9 @@ from flask import abort, flash, jsonify, render_template, request, send_from_dir
 
 import courriel
 import fichiers
-from app import (BASE_PATH, DOC_TYPES, NUM_FORMATS, TIERS_TYPES, app, dossier_logos,
-                 exercice_courant, get_societe, get_tva_options, go, journal, one, q, rows, to_date,
-                 to_num)
+from app import (DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
+                 exercice_courant, get_societe, get_tva_options, go, journal, logo_pret, one,
+                 preparer_fichier_logo, q, rows, to_date, to_num)
 from vues_documents import DOC_SELECT, synthese
 
 COULEURS_ANNEAU = ['#3A4030', '#B8935A', '#D6BE94', '#8A8F74', '#E6DCC6']
@@ -104,8 +103,7 @@ def parametres():
             ex = ''
         # Logo : uniquement notre propre fichier importé ou une adresse https
         logo_url = f.get('logo_url', '').strip()[:500]
-        if not (re.fullmatch(re.escape(BASE_PATH) + r'/logo/logo\.(png|jpg|gif|webp)(\?v=\d+)?', logo_url)
-                or re.fullmatch(r'https://[^\s"\'<>]+', logo_url)):
+        if not (RE_LOGO.fullmatch(logo_url) or re.fullmatch(r'https://[^\s"\'<>]+', logo_url)):
             logo_url = ''
         q("""UPDATE societe SET raison_sociale=%s, matricule_fiscal=%s, adresse=%s, tel=%s,
                  email=%s, rib=%s, timbre=%s, mention_legale=%s, logo_url=%s,
@@ -126,7 +124,9 @@ def parametres():
         q("UPDATE exercices SET actif = (annee = %s)", (ex,))
         flash('Paramètres enregistrés.', 'success')
         return go('/parametres')
-    return render_template('parametres.html', cabinet=get_societe(), NUM_FORMATS=NUM_FORMATS,
+    societe = get_societe()
+    return render_template('parametres.html', cabinet=societe, NUM_FORMATS=NUM_FORMATS,
+                           logo_pret=logo_pret(societe['logo_url']),
                            SECURITES=courriel.SECURITES, modeles={
                                'email_objet': courriel.OBJET_DEFAUT,
                                'email_message': courriel.MESSAGE_DEFAUT,
@@ -190,7 +190,10 @@ def upload_logo():
     os.makedirs(dossier, exist_ok=True)
     fname = f'logo.{ext}'
     f.save(os.path.join(dossier, fname))
-    logo_url = f"{BASE_PATH}/logo/{fname}?v={int(time.time())}"
+    # La page Paramètres envoie une image déjà préparée (recadrée, passée en clair au besoin) et le dit.
+    # Un envoi brut est préparé ici quand c'est possible (fichier PNG) ; sinon le logo reste tel quel.
+    pret = request.form.get('prepare') == '1' or preparer_fichier_logo(dossier, fname)
+    logo_url = adresse_logo(fname, pret)
     q("UPDATE societe SET logo_url=%s WHERE id=1", (logo_url,))
     journal('Modification', 'Logo remplacé')
     return jsonify({'ok': True, 'url': logo_url})

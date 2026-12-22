@@ -1,5 +1,6 @@
 """Parcours de base : connexion, paramètres, tiers, factures, avoirs, achats, TVA, verrouillage."""
 import io
+import os
 import re
 import sys
 from datetime import date
@@ -227,25 +228,90 @@ check('page paramètres', c.get('/parametres').status_code == 200)
 def entete(page):
     return page[page.index('<div class="marque">'):page.index('<div class="titre">')]
 
+def pied(page):
+    return page[page.index('<div class="pied">'):]
+
+def adresse_du_logo():
+    return b.one("SELECT logo_url u FROM societe")['u']
+
+def envoyer_logo(octets, nom='logo.png', **champs):
+    return post(c, '/upload-logo', dict({'logo_file': (io.BytesIO(octets), nom)}, **champs), content_type='multipart/form-data')
+
+# Le fichier ci-dessus a l'en-tête d'un PNG mais n'en est pas un : le logiciel ne peut pas le préparer (le recadrer).
+# Il est affiché en haut tel quel ; en bas de page, où il serait illisible, le nom de la société reste à sa place.
 imprime = c.get(f'/documents/{fa}/pdf').text
 check("document imprimé : avec un logo, l'en-tête montre le logo seul, sans répéter le nom dessous",
       '<img src="/logo/logo.png?v=' in entete(imprime) and 'class="nom"' not in entete(imprime) and 'class="sous"' not in imprime
       and entete(imprime).count('D-Technology') == 1,          # une seule fois : le texte de remplacement de l'image
       entete(imprime))
-check('document imprimé : le nom de la société reste écrit en bas de page et dans les informations de paiement',
-      'D-Technology' in imprime[imprime.index('<div class="pied">'):] and '<span>Raison sociale</span><span>D-Technology</span>' in imprime)
+check('logo non préparé : adresse sans la marque « p », et en bas de page le nom de la société reste écrit',
+      re.fullmatch(r'/logo/logo\.png\?v=\d+', adresse_du_logo()) is not None
+      and '<div>D-Technology</div>' in pied(imprime) and '<img' not in pied(imprime), adresse_du_logo())
+check('document imprimé : le nom de la société figure toujours dans les informations de paiement',
+      '<span>Raison sociale</span><span>D-Technology</span>' in imprime)
 p = c.get('/parametres').text
-check('paramètres : logo actuel montré sur fond noir, bouton pour le retirer, aperçu et passage en clair à l\'import',
+check("paramètres : logo actuel montré sur fond olive, bouton pour le retirer, aperçu et passage en clair à l'import",
       '<div class="apercu-logo"><img src="/logo/logo.png?v=' in p and 'onclick="retirerLogo(this.form)"' in p
-      and 'id="logoEssai" hidden' in p and 'id="logoClair"' in p and 'async function preparerLogo(' in p)
-adresse_logo = b.one("SELECT logo_url u FROM societe")['u']
-b.sql("UPDATE societe SET logo_url = ''")           # ce que fait « Retirer le logo » : l'adresse vidée, puis enregistrée
+      and 'id="logoEssai" hidden' in p and 'id="logoClair"' in p and 'async function preparerLogo(' in p and 'background:#3A4030' in p)
+check("paramètres : un logo que le logiciel n'a pas pu recadrer est signalé", "n'a pas pu être recadré automatiquement" in p)
+
+# Un vrai PNG, envoyé sans préparation : petit dessin bleu foncé au milieu d'une grande image transparente
+import logo as preparation      # noqa: E402
+from outils import png_essai    # noqa: E402
+BLEU = bytes((30, 79, 163, 255))
+marges = png_essai(60, 40, 6, 8, [bytes(240)] * 12 + [bytes(60) + BLEU * 20 + bytes(100)] * 8 + [bytes(240)] * 20, (1, 4, 2))
+r = envoyer_logo(marges, 'Logo société.PNG')
+dossier = A.dossier_logos('test')
+sur_disque = open(os.path.join(dossier, 'logo.png'), 'rb').read()
+check('logo envoyé brut : le logiciel le prépare lui-même — recadré (60 × 40 → 20 × 8) et passé en clair',
+      r.status_code == 200 and re.fullmatch(r'/logo/logo\.png\?v=\d+p', r.json['url']) is not None and adresse_du_logo() == r.json['url']
+      and preparation.lire_png(sur_disque) == (20, 8, bytearray((bytes(preparation.CLAIR) + b'\xff') * 160)), r.text)
+check("logo envoyé brut : l'image d'origine est gardée à côté, hors d'atteinte du site",
+      open(os.path.join(dossier, 'logo-origine.png'), 'rb').read() == marges and c.get('/logo/logo-origine.png').status_code == 404
+      and c.get(r.json['url']).data == sur_disque)
 imprime = c.get(f'/documents/{fa}/pdf').text
-check("document imprimé : sans logo, l'en-tête écrit le nom de la société",
-      '<div class="nom">D-Technology</div>' in entete(imprime) and '<img' not in entete(imprime), entete(imprime))
+check('logo préparé : il remplace le nom en bas de page comme en haut',
+      '<img src="/logo/logo.png?v=' in entete(imprime) and '<div class="d logo">' in pied(imprime) and '<img src="/logo/logo.png?v=' in pied(imprime)
+      and 'D-Technology</div>' not in pied(imprime) and imprime.count('<img src="/logo/logo.png?v=') == 2, pied(imprime)[-400:])
+check("paramètres : un logo préparé n'est plus signalé", "n'a pas pu être recadré automatiquement" not in c.get('/parametres').text)
+r = envoyer_logo(marges, prepare='1')
+check("logo déjà préparé par la page Paramètres : enregistré tel quel, sans y toucher",
+      re.fullmatch(r'/logo/logo\.png\?v=\d+p', r.json['url']) is not None and open(os.path.join(dossier, 'logo.png'), 'rb').read() == marges)
+r = envoyer_logo(b'\xff\xd8\xff\xe0' + bytes(40), 'photo.jpg')
+check("logo dans un autre format que PNG : accepté, mais non préparé (le nom reste en bas de page)",
+      r.status_code == 200 and re.fullmatch(r'/logo/logo\.jpg\?v=\d+', r.json['url']) is not None
+      and '<div>D-Technology</div>' in pied(c.get(f'/documents/{fa}/pdf').text))
+
+# Un logo importé avant cette préparation (adresse sans « p ») est repris une fois, au démarrage du logiciel
+open(os.path.join(dossier, 'logo.png'), 'wb').write(marges)
+b.sql("UPDATE societe SET logo_url = '/logo/logo.png?v=1700000000'")
+A.init_db()
+check('démarrage : un ancien logo est préparé une fois (recadré, passé en clair, adresse marquée « p »)',
+      re.fullmatch(r'/logo/logo\.png\?v=\d+p', adresse_du_logo()) is not None and adresse_du_logo() != '/logo/logo.png?v=1700000000p'
+      and preparation.lire_png(open(os.path.join(dossier, 'logo.png'), 'rb').read())[:2] == (20, 8), adresse_du_logo())
+avant = (adresse_du_logo(), open(os.path.join(dossier, 'logo.png'), 'rb').read())
+A.init_db()
+check("démarrage : un logo déjà prêt n'est plus touché", avant == (adresse_du_logo(), open(os.path.join(dossier, 'logo.png'), 'rb').read()))
+open(os.path.join(dossier, 'logo.png'), 'wb').write(b'\x89PNG\r\n\x1a\n' + b'0' * 32)
+b.sql("UPDATE societe SET logo_url = '/logo/logo.png?v=1700000000'")
+A.init_db()
+check('démarrage : un logo illisible est laissé tel quel, sans empêcher le démarrage', adresse_du_logo() == '/logo/logo.png?v=1700000000')
+
+# Enregistrer les paramètres garde l'adresse du logo, marque comprise ; « Retirer le logo » la vide
+champs = {'raison_sociale': 'D-Technology', 'matricule_fiscal': '1234567A/A/M/000', 'timbre': '1.000', 'tva_rates': '0,7,13,19',
+          'exercice_courant': '2026', 'prefix_facture': 'FA', 'prefix_devis': 'DEV', 'prefix_avoir': 'AV'}
+post(c, '/parametres', dict(champs, logo_url='/logo/logo.png?v=1797902650p'))
+check('paramètres : adresse d\'un logo préparé conservée à l\'enregistrement', adresse_du_logo() == '/logo/logo.png?v=1797902650p')
+post(c, '/parametres', dict(champs, logo_url='/logo/logo.png?v=1797902650pp'))
+check('paramètres : adresse de logo mal formée refusée', adresse_du_logo() == '')
+post(c, '/parametres', dict(champs, logo_url=''))    # ce que fait « Retirer le logo » : l'adresse vidée, puis enregistrée
+imprime = c.get(f'/documents/{fa}/pdf').text
+check("document imprimé : sans logo, le nom de la société en haut et en bas",
+      '<div class="nom">D-Technology</div>' in entete(imprime) and '<img' not in entete(imprime)
+      and '<div>D-Technology</div>' in pied(imprime) and '<img' not in pied(imprime), entete(imprime))
 check('paramètres : sans logo, ni aperçu du logo actuel ni bouton de retrait',
       '<div class="apercu-logo"><img src=' not in c.get('/parametres').text and 'onclick="retirerLogo' not in c.get('/parametres').text)
-b.sql("UPDATE societe SET logo_url = %s", (adresse_logo,))
+envoyer_logo(marges)                                  # un logo reste en place pour la suite des essais
 
 # ── Mot de passe / déconnexion ──
 post(c, '/compte/mot-de-passe', {'actuel': 'faux', 'nouveau': 'Nouveau-123456', 'confirmation': 'Nouveau-123456'})

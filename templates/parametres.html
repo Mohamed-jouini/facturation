@@ -7,8 +7,8 @@
   .sec h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:12px; }
   .aide { font-size:11px; color:var(--ink-2); }
   .note { background:var(--gold-soft); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px; }
-  /* Aperçu du logo : même noir et même taille maximale que l'en-tête des documents (templates/document_pdf.html) */
-  .apercu-logo { display:inline-block; background:#151413; border-radius:8px; padding:12px 16px; }
+  /* Aperçu du logo : même olive et même taille maximale que l'en-tête des documents (templates/document_pdf.html) */
+  .apercu-logo { display:inline-block; background:#3A4030; border-radius:8px; padding:12px 16px; }
   .apercu-logo img { display:block; width:220px; height:66px; object-fit:contain; object-position:left center; }   /* 80 × 24 mm, en réduction */
 </style>
 {% endblock %}
@@ -56,9 +56,14 @@
         <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
           {% if cabinet.logo_url %}
           <div>
-            {# Montré sur le noir de l'en-tête des documents : c'est là qu'il est imprimé, on voit tout de suite s'il y est lisible #}
+            {# Montré sur l'olive de l'en-tête des documents : c'est là qu'il est imprimé, on voit tout de suite s'il y est lisible #}
             <div class="apercu-logo"><img src="{{ cabinet.logo_url }}" alt="Logo actuel"></div>
-            <div class="aide" style="margin-top:4px">Logo actuel, tel qu'il sort sur l'en-tête noir des documents</div>
+            <div class="aide" style="margin-top:4px">Logo actuel, tel qu'il sort sur l'en-tête olive des documents</div>
+            {% if not logo_pret %}
+            {# Logo que le logiciel n'a pas pu recadrer lui-même (autre format que PNG, adresse externe) #}
+            <div class="aide" style="margin-top:4px;max-width:252px;color:var(--bad)">Ce logo n'a pas pu être recadré automatiquement :
+              en bas des documents, le nom de la société reste affiché à sa place. Réimportez le fichier pour qu'il soit préparé.</div>
+            {% endif %}
             <button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="retirerLogo(this.form)">{{ ico('fermer') }} Retirer le logo</button>
           </div>
           {% endif %}
@@ -79,8 +84,8 @@
             </div>
             <label style="margin-top:10px;display:block">Ou adresse https</label>
             <input type="text" name="logo_url" id="logoUrl" value="{{ cabinet.logo_url or '' }}" placeholder="https://…" style="margin-top:5px;width:100%">
-            <span class="aide">PNG, JPG, GIF ou WEBP. En haut des documents, le logo <strong>remplace</strong> le nom de la société
-              (sans logo, le nom s'écrit en grandes lettres dorées). L'en-tête est noir : à l'import, les marges vides du fichier
+            <span class="aide">PNG, JPG, GIF ou WEBP. En haut et en bas des documents, le logo <strong>remplace</strong> le nom de la société
+              (sans logo, le nom s'écrit en lettres dorées). Le fond y est olive : à l'import, les marges vides du fichier
               sont retirées et un logo foncé peut être passé en clair — l'aperçu montre le résultat avant l'envoi.</span>
           </div>
         </div>
@@ -271,7 +276,7 @@
 {% block extra_script %}
 <script>
 // ── Logo : préparé dans le navigateur avant l'envoi ──
-// Sur les documents, le logo est posé sur un en-tête noir, dans un espace de 80 × 24 mm. Deux défauts courants l'y
+// Sur les documents, le logo est posé sur un en-tête olive, dans un espace de 80 × 24 mm. Deux défauts courants l'y
 // rendent illisible : de grandes marges vides autour du dessin (il sort minuscule) et une couleur foncée.
 // L'image choisie est donc recadrée au plus près du dessin et, si la case est cochée, passée en clair.
 const LOGO_COTE_MAX = 1200;              // plus grand côté de l'image enregistrée, en pixels
@@ -346,7 +351,7 @@ async function preparerLogo(adresse, enClair) {
            clair: !!(enClair && transparent) };
 }
 
-// Aperçu du fichier choisi, sur le noir de l'en-tête. « nouveau » : un fichier vient d'être choisi (la case est alors
+// Aperçu du fichier choisi, sur l'olive de l'en-tête. « nouveau » : un fichier vient d'être choisi (la case est alors
 // cochée d'office si le logo est foncé) ; sinon c'est la case qui vient de changer.
 async function apercuLogo(nouveau) {
   const fichier = document.getElementById('logoFile').files[0], zone = document.getElementById('logoEssai');
@@ -361,8 +366,8 @@ async function apercuLogo(nouveau) {
     logoPret = r;
     document.getElementById('logoApercu').src = r.toile.toDataURL('image/png');
     document.getElementById('logoClairLigne').style.display = r.transparent ? 'flex' : 'none';
-    document.getElementById('logoClairConseil').textContent = r.fonce ? ' — conseillé : il est foncé et se lirait mal sur le noir' : '';
-    const notes = ["Aperçu sur l'en-tête noir des documents : cliquez sur « Importer » pour l'enregistrer."];
+    document.getElementById('logoClairConseil').textContent = r.fonce ? " — conseillé : il est foncé et se lirait mal sur l'olive" : '';
+    const notes = ["Aperçu sur l'en-tête olive des documents : cliquez sur « Importer » pour l'enregistrer."];
     if (r.recadre) { notes.push('Marges vides retirées.'); }
     if (!r.transparent) { notes.push('Ce logo a un fond plein : il sortira dans son cadre. Un PNG à fond transparent rend mieux.'); }
     if (r.largeur < 240) { notes.push("Image petite : elle risque d'être floue à l'impression."); }
@@ -379,7 +384,8 @@ async function uploadLogo() {
   await logoEnCours;
   const prepare = logoPret && await new Promise(function (ok) { logoPret.toile.toBlob(ok, 'image/png'); });
   const fd = new FormData();
-  if (prepare) { fd.append('logo_file', prepare, 'logo.png'); } else { fd.append('logo_file', file); }
+  // « prepare » : l'image envoyée est déjà recadrée (et passée en clair si la case est cochée) ; le serveur n'y touche pas
+  if (prepare) { fd.append('logo_file', prepare, 'logo.png'); fd.append('prepare', '1'); } else { fd.append('logo_file', file); }
   const res = await fetch('{{ BASE }}/upload-logo', {method: 'POST', body: fd});
   const data = await res.json();
   if (data.ok) { location.reload(); } else { alert('Erreur : ' + (data.error || 'inconnue')); }

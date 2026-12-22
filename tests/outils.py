@@ -111,6 +111,58 @@ def connexion(c, user, pwd, code=CODE, **autres):
     return post(c, '/login', dict({'societe': code, 'username': user, 'password': pwd}, **autres))
 
 
+def _filtrer(filtre, ligne, prec, pas):
+    """Filtre d'une ligne PNG (0 à 4) tel que la norme le définit : chaque octet est noté par différence avec ses
+    voisins. C'est l'opération que logo.py doit défaire ; le navigateur sert d'arbitre dans test_ecran.py."""
+    sortie = bytearray(len(ligne))
+    for i, v in enumerate(ligne):
+        a = ligne[i - pas] if i >= pas else 0             # voisin de gauche
+        b = prec[i]                                       # voisin du dessus
+        c = prec[i - pas] if i >= pas else 0              # voisin du dessus à gauche
+        if filtre == 0:
+            p = 0
+        elif filtre == 1:
+            p = a
+        elif filtre == 2:
+            p = b
+        elif filtre == 3:
+            p = (a + b) // 2
+        else:
+            pp = a + b - c
+            pa, pb, pc = abs(pp - a), abs(pp - b), abs(pp - c)
+            p = a if pa <= pb and pa <= pc else b if pb <= pc else c
+        sortie[i] = (v - p) & 255
+    return bytes(sortie)
+
+
+def png_essai(largeur, hauteur, genre, bits, lignes, filtres=(0,), palette=None, trns=None, entrelace=0):
+    """Fichier PNG fabriqué à la main, pour essayer toutes les variantes sans bibliothèque d'images.
+    genre : 0 gris, 2 couleurs, 3 palette, 4 gris + opacité, 6 couleurs + opacité ; bits : par valeur.
+    lignes : les octets de chaque ligne, déjà rangés selon le genre ; filtres : celui de chaque ligne, repris en boucle."""
+    import struct
+    import zlib
+
+    def bloc(nom, contenu):
+        return struct.pack('>I', len(contenu)) + nom + contenu + struct.pack('>I', zlib.crc32(nom + contenu) & 0xFFFFFFFF)
+    pas = max(1, {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[genre] * bits // 8)
+    brut, prec = b'', bytes(len(lignes[0]))
+    for i, ligne in enumerate(lignes):
+        filtre = filtres[i % len(filtres)]
+        brut += bytes([filtre]) + _filtrer(filtre, ligne, prec, pas)
+        prec = ligne
+    corps = bloc(b'IHDR', struct.pack('>IIBBBBB', largeur, hauteur, bits, genre, 0, 0, entrelace))
+    if palette:
+        corps += bloc(b'PLTE', palette)
+    if trns:
+        corps += bloc(b'tRNS', trns)
+    return b'\x89PNG\r\n\x1a\n' + corps + bloc(b'IDAT', zlib.compress(brut)) + bloc(b'IEND', b'')
+
+
+def motif(n, graine=0):
+    """n octets d'apparence quelconque, toujours les mêmes pour une graine donnée."""
+    return bytes((i * 37 + (i // 7) * 11 + (i * i) % 251 + graine * 53 + 5) % 256 for i in range(n))
+
+
 def doc_id(resp):
     """Identifiant du document vers lequel la réponse redirige."""
     return int(re.search(r'/documents/(\d+)', resp.headers.get('Location', '')).group(1))

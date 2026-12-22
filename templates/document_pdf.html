@@ -4,7 +4,7 @@
 {% set L = {'titre': dt.label, 'no': 'N°', 'date': 'Date', 'ech': 'Échéance',
             'n': 'N°', 'desc': 'Désignation', 'qte': 'Qté', 'pu': 'P.U. HT', 'rem': 'Remise', 'tva': 'TVA', 'mt': 'Montant HT',
             'ht': 'Total HT', 'ttc': 'Total TTC', 'timbre': 'Timbre fiscal',
-            'paiement': 'Informations de paiement', 'rs': 'Raison sociale', 'mf': 'Matricule fiscal', 'rib': 'RIB', 'notes': 'Notes',
+            'paiement': 'Informations de paiement', 'emetteur': 'Émetteur', 'rs': 'Raison sociale', 'mf': 'Matricule fiscal', 'rib': 'RIB', 'notes': 'Notes',
             'lettres': 'Arrêté le présent document à la somme de :', 'signature': 'Cachet et signature', 'tel': 'Tél',
             'base': 'base', 'devise': 'TND', 'paye': 'PAYÉ', 'annule': 'ANNULÉ', 'imprimer': 'Imprimer',
             'a': {'facture': 'Facturé à :', 'avoir': 'Client :', 'commande': 'Client :', 'livraison': 'Livré à :',
@@ -31,7 +31,9 @@
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
-    --noir: #151413; --creme: #F8F2E9; --creme-2: #EFE6D8; --trait: #E2D6C2;
+    /* Mêmes couleurs que les écrans du logiciel : olive profond, or, crème. L'olive (#3A4030) sert aux grandes plages
+       sombres — en-tête, pied, titres du tableau, net à payer — et figure aussi dans les deux dessins de vague plus bas. */
+    --olive: #3A4030; --creme: #F8F2E9; --creme-2: #EFE6D8; --trait: #E2D6C2;
     --or: #B8914F; --or-clair: #DDBB7C; --or-fonce: #8E6C33; --encre: #1E1C1A; --gris: #6E675C;
     --serif: "Cormorant Garamond", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
     --sans: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -44,7 +46,7 @@
           position: relative; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
   @media print { body { background: var(--creme); } .page { margin: 0; box-shadow: none; overflow: visible; } .no-print { display: none !important; } }
 
-  .btn-print { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 100; background: var(--noir); color: var(--or-clair);
+  .btn-print { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 100; background: var(--olive); color: var(--or-clair);
                border: 1px solid var(--or); padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px var(--sans); }
   /* Téléphone : la page étant réduite, le bouton devient une grande barre au-dessus de la feuille (jamais imprimée) */
   @media screen and (max-device-width: 600px) {
@@ -52,7 +54,7 @@
     .page { margin-top: 6mm; }
   }
 
-  /* ── En-tête : noir, vague dorée ── */
+  /* ── En-tête : olive, vague dorée ── */
   .tete { position: relative; height: 50mm; flex: none; }
   .tete svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .marque { position: absolute; top: 9mm; inset-inline-start: var(--mx); max-width: 92mm; color: var(--or-clair); }
@@ -60,7 +62,8 @@
   .marque img { width: 80mm; height: 24mm; object-fit: contain; object-position: left center; display: block; }
   .marque .nom { font-family: var(--serif); font-size: 27pt; line-height: 1.05; letter-spacing: .06em; text-transform: uppercase;
                  background: linear-gradient(100deg, var(--or) 0%, var(--or-clair) 45%, var(--or) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .titre { position: absolute; bottom: 3mm; inset-inline-end: var(--mx); font-size: 22pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .titre { position: absolute; bottom: 3mm; inset-inline-end: var(--mx); font-size: 22pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+           color: var(--olive); }
 
   .corps { padding: 0 var(--mx); flex: 1; display: flex; flex-direction: column; }
 
@@ -79,7 +82,7 @@
   .lignes { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 1mm; font-size: 10pt; }
   .lignes thead { display: table-header-group; } .lignes tfoot { display: table-footer-group; }
   .lignes .esp th, .lignes .esp td { height: 5mm; padding: 0; background: none; border: 0; }   /* marge répétée à chaque page */
-  .lignes thead tr:not(.esp) th { background: var(--noir); color: var(--or-clair); font-size: 8.5pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  .lignes thead tr:not(.esp) th { background: var(--olive); color: var(--or-clair); font-size: 8.5pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
                    padding: 2.8mm 4mm; text-align: end; white-space: nowrap; }
   .lignes thead tr:not(.esp) th:first-child { border-start-start-radius: 2.5mm; text-align: start; }
   .lignes thead tr:not(.esp) th:last-child { border-start-end-radius: 2.5mm; }
@@ -114,7 +117,7 @@
   .totaux .l:first-child { padding-top: 3.2mm; } .totaux .l.fin { padding-bottom: 3.2mm; }
   .totaux .l span:first-child { font-weight: 700; font-size: 8.5pt; letter-spacing: .06em; text-transform: uppercase; }
   .totaux .l small { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--gris); font-size: 8pt; }
-  .totaux .net { display: flex; justify-content: space-between; align-items: center; gap: 4mm; background: var(--noir); color: var(--or-clair);
+  .totaux .net { display: flex; justify-content: space-between; align-items: center; gap: 4mm; background: var(--olive); color: var(--or-clair);
                  padding: 3.2mm 5mm; font-size: 13pt; font-weight: 700; font-variant-numeric: tabular-nums; }
   .totaux .net span:first-child { font-size: 10.5pt; letter-spacing: .08em; text-transform: uppercase; }
 
@@ -125,7 +128,7 @@
   .signature span { display: block; margin-top: 2mm; font-size: 7.5pt; letter-spacing: .3em; text-transform: uppercase; color: var(--gris); }
   .mention { margin-top: 4mm; font-size: 8pt; color: var(--gris); text-align: center; font-style: italic; }
 
-  /* ── Pied : vague dorée, noir ── */
+  /* ── Pied : vague dorée, olive ── */
   .pied { position: relative; height: 28mm; flex: none; margin-top: auto; break-inside: avoid; }
   .pied svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .pied .txt { position: absolute; bottom: 3.5mm; inset-inline: var(--mx); display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm;
@@ -133,6 +136,11 @@
   .pied .txt i { color: var(--or-clair); margin-inline-end: 2mm; display: inline-block; width: 3.6mm; text-align: center; }
   .pied .txt i svg { height: 2.9mm; width: auto; vertical-align: -0.5mm; position: static; display: inline; }
   .pied .d { text-align: end; max-width: 80mm; }
+  /* Avec un logo : il remplace le nom, comme dans l'en-tête, au coin inférieur droit ; l'adresse se place à sa gauche
+     (au-dessus, deux lignes d'adresse le feraient sortir de la vague). 9 mm de haut, 40 mm de large au plus. */
+  .pied .d.logo { max-width: 112mm; display: flex; align-items: flex-end; justify-content: flex-end; gap: 5mm; }
+  .pied .d.logo .adr { max-width: 62mm; }
+  .pied .d.logo img { height: 9mm; width: auto; max-width: 40mm; object-fit: contain; object-position: right bottom; flex: none; display: block; }
   .pousse { flex: 1; min-height: 3mm; }
 
   .filigrane { position: absolute; top: 46%; left: 50%; transform: translate(-50%,-50%) rotate(-28deg); font-size: 90pt; font-weight: 900;
@@ -157,7 +165,7 @@
         </linearGradient>
       </defs>
       <path d="M0,0 H210 V7 C178,13 150,13 128,30 C104,49 84,63 54,65 C34,66.5 14,64 0,61 Z" fill="url(#or)"/>
-      <path d="M0,0 H210 V4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#151413"/>
+      <path d="M0,0 H210 V4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#3A4030"/>
     </svg>
     {#- Le logo ou le nom, jamais les deux : un logo porte déjà le nom de la société, le répéter dessous faisait doublon.
         Le nom reste de toute façon écrit en bas de page (avec l'adresse) et dans les informations de paiement. -#}
@@ -223,6 +231,9 @@
 
     <div class="bas">
       <div class="gauche">
+        {#- Le nom de la société en toutes lettres, sur chaque document : avec un logo, il n'est plus écrit ni en haut ni
+            en bas, et un logo ne vaut pas mention. Sur les bons (livraison, commande fournisseur), sans les coordonnées bancaires. -#}
+        {% set identite = cabinet.raison_sociale or cabinet.matricule_fiscal %}
         {% if avec_paiement %}
         <div class="eti">{{ L.paiement }}</div>
         <div class="kv">
@@ -230,9 +241,15 @@
           {% if cabinet.matricule_fiscal %}<span>{{ L.mf }}</span><span>{{ cabinet.matricule_fiscal }}</span>{% endif %}
           {% if cabinet.rib %}<span>{{ L.rib }}</span><span>{{ cabinet.rib }}</span>{% endif %}
         </div>
+        {% elif identite %}
+        <div class="eti">{{ L.emetteur }}</div>
+        <div class="kv">
+          {% if cabinet.raison_sociale %}<span>{{ L.rs }}</span><span>{{ cabinet.raison_sociale }}</span>{% endif %}
+          {% if cabinet.matricule_fiscal %}<span>{{ L.mf }}</span><span>{{ cabinet.matricule_fiscal }}</span>{% endif %}
+        </div>
         {% endif %}
         {% if doc.notes %}
-        <div class="notes" {% if not avec_paiement %}style="margin-top:0"{% endif %}><div class="eti">{{ L.notes }}</div>{{ doc.notes }}</div>
+        <div class="notes" {% if not (avec_paiement or identite) %}style="margin-top:0"{% endif %}><div class="eti">{{ L.notes }}</div>{{ doc.notes }}</div>
         {% endif %}
         {#- Montant en lettres : à côté des totaux, pour que la facture tienne sur une page -#}
         {% if totaux.net_lettres and not sans_prix %}
@@ -292,7 +309,7 @@
         </linearGradient>
       </defs>
       <path d="M0,34 V15 C28,7 60,5.5 92,10.5 C124,15.5 150,15 176,8.5 C190,5 202,2 210,0 V34 Z" fill="url(#or2)"/>
-      <path d="M0,34 V17.5 C28,9.5 60,8 92,13 C124,18 150,17.5 176,11 C190,7.5 202,4.5 210,2.5 V34 Z" fill="#151413"/>
+      <path d="M0,34 V17.5 C28,9.5 60,8 92,13 C124,18 150,17.5 176,11 C190,7.5 202,4.5 210,2.5 V34 Z" fill="#3A4030"/>
     </svg>
     <div class="txt">
       <div>
@@ -300,10 +317,19 @@
         {% if cabinet.tel %}<div><i><svg viewBox="0 0 10 16" aria-hidden="true"><rect x=".8" y=".8" width="8.4" height="14.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="12.6" r="1" fill="currentColor"/></svg></i>{{ cabinet.tel }}</div>{% endif %}
         {% if cabinet.email %}<div><i><svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".8" y=".8" width="14.4" height="10.4" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.2 1.6 8 7l6.8-5.4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i>{{ cabinet.email }}</div>{% endif %}
       </div>
+      {#- Comme dans l'en-tête : le logo ou le nom de la société, jamais les deux. Le logo n'est repris ici que
+          s'il a été préparé (recadré : voir logo.py) ; avec ses marges d'origine, il ne serait qu'un point illisible. -#}
+      {% if logo and logo_pret|default(false) %}
+      <div class="d logo">
+        {% if cabinet.adresse %}<div class="adr">{{ cabinet.adresse }}</div>{% endif %}
+        <img src="{{ logo }}" alt="{{ cabinet.raison_sociale }}">
+      </div>
+      {% else %}
       <div class="d">
         <div>{{ cabinet.raison_sociale }}</div>
         {% if cabinet.adresse %}<div>{{ cabinet.adresse }}</div>{% endif %}
       </div>
+      {% endif %}
     </div>
   </div>
 </div>

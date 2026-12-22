@@ -78,21 +78,30 @@ français). Chaque export est noté dans le journal de sécurité.
 
 ### Logo de la société sur les documents
 
-**Paramètres → Logo.** En haut des documents, le logo **remplace** le nom de la société : l'un ou
-l'autre, jamais les deux. Sans logo, le nom s'écrit en grandes lettres dorées. Dans tous les cas le
-nom reste écrit en bas de page, avec l'adresse, et dans les informations de paiement.
+**Paramètres → Logo.** Les documents imprimés ont les couleurs du logiciel : olive, or et crème.
+En haut comme en bas de page, le logo **remplace** le nom de la société : l'un ou l'autre, jamais
+les deux. Sans logo, le nom s'écrit en lettres dorées en haut, et en clair en bas. Dans tous les cas
+le nom reste écrit en toutes lettres dans le corps du document : avec les informations de paiement
+(facture, devis, commande, avoir) ou sous « Émetteur » (bons de livraison et de commande fournisseur).
 
-L'en-tête est noir et le logo y dispose de 80 × 24 mm. Pour qu'il y soit lisible, le fichier choisi
-est préparé dans le navigateur avant l'envoi :
+L'en-tête et le pied sont olive foncé ; le logo y dispose de 80 × 24 mm en haut et de 40 × 9 mm en
+bas. Pour qu'il y soit lisible, le fichier est **préparé** :
 
 - les **marges vides** autour du dessin sont retirées (sinon le logo sortirait minuscule) ;
-- un logo **foncé** à fond transparent peut être **passé en clair** : la case est cochée d'office
-  quand le logo est foncé, et se décoche pour garder ses couleurs ;
-- un **aperçu sur fond noir** montre le résultat avant de cliquer sur « Importer ».
+- un logo **foncé** à fond transparent est **passé en clair**.
 
-Un fichier PNG à fond transparent donne le meilleur résultat ; une image à fond plein (photo, JPG)
-sort dans son cadre. « Retirer le logo » revient au nom de la société. Un logo importé avant cette
-version n'est pas modifié : il suffit de le réimporter une fois.
+À l'import, la page le fait dans le navigateur, pour tous les formats, et montre un **aperçu sur
+fond olive** ; la case « Passer le logo en clair » est cochée d'office quand le logo est foncé, et
+se décoche pour garder ses couleurs. Un logo importé avant cette préparation est repris **une fois,
+tout seul, au démarrage** du logiciel (fichiers PNG ; l'image d'origine est gardée dans le dossier
+des logos sous le nom `logo-origine.png`). Pour retrouver ses couleurs, réimportez le fichier en
+décochant la case.
+
+Un logo que le logiciel n'a pas pu préparer (ancien fichier JPG, GIF ou WEBP, adresse `https` externe)
+reste affiché en haut tel quel ; en bas de page, où il serait illisible, le nom de la société garde
+sa place, et Paramètres le signale : il suffit de réimporter le fichier. Un PNG à fond transparent
+donne le meilleur résultat ; une image à fond plein (photo) sort dans son cadre. « Retirer le logo »
+revient au nom de la société.
 
 ### Sur téléphone
 
@@ -420,7 +429,8 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | La console de la plateforme (sociétés, opérateurs) | `vues_plateforme.py` |
 | Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
 | Les couleurs, le menu latéral, l'allure générale | `templates/base.html` : les couleurs sont les variables en tête du bloc `<style>` (`--olive`, `--gold`, `--bg`, `--card`…) ; changer une valeur change tous les écrans |
-| L'habillage de la facture imprimée | `templates/document_pdf.html` (indépendant des couleurs des écrans) |
+| L'habillage de la facture imprimée | `templates/document_pdf.html` : mêmes couleurs que les écrans, mais notées dans ce fichier (variable `--olive` en tête du bloc `<style>`, et la même valeur dans les deux dessins de vague) |
+| Le recadrage et le passage en clair du logo d'une société | `logo.py` (au démarrage et pour un envoi brut, fichiers PNG) et le script de `templates/parametres.html` (à l'import, dans le navigateur) : gardez les deux d'accord |
 | Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` (onglet du navigateur), `icone-192.png` et `icone-512.png` (icône d'application). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom et de la même taille. Deux autres sont **pleins**, sans transparence, pour l'écran d'accueil des téléphones : `icone-apple.png` (180 × 180, iPhone) et `icone-pleine-512.png` (Android, symbole dans les 60 % du centre car le téléphone découpe les bords). À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
 | Le nom, les couleurs ou les icônes de l'application installée sur un téléphone | `static/manifest.json` |
 | L'affichage sur téléphone | `templates/base.html`, les deux blocs `@media` en fin de `<style>` : sous 860 px le menu devient un volet coulissant, sous 700 px les textes grossissent et les tableaux passent en fiches. Un tableau de 5 colonnes ou plus passe en fiches tout seul ; sur la balise `<table>`, `data-cartes="oui"` le force et `data-cartes="non"` l'en empêche ; sur un `<th>`, `data-mobile="non"` masque la colonne sur téléphone et sur tablette (sous 860 px). N'écrivez pas de largeur fixe de plus de 260 px dans une page : elle sortirait d'un petit écran (les tests le vérifient) |
@@ -466,6 +476,7 @@ vues_etats.py        état de TVA et exports
 vues_courriel.py     envoi par e-mail et relances
 relances.py          service de relances automatiques, société par société
 icones.py            icônes au trait de l'interface (une seule famille, sans emoji ni fichier externe)
+logo.py              logo d'une société : recadré et passé en clair pour les documents (PNG, sans bibliothèque d'images)
 tableur.py           fichiers Excel et CSV
 pdf.py               HTML → PDF avec Chromium
 courriel.py          envoi SMTP et modèles de messages

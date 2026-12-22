@@ -31,6 +31,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import icones
+import logo
 
 # ─── CONFIGURATION ────────────────────────────────────────────────────────────
 DATABASE_URL = os.environ.get(
@@ -511,6 +512,45 @@ def dossier_logos(code=None):
     return os.path.join(LOGO_DIR, code)
 
 
+# Adresse d'un logo importé, telle qu'elle est notée dans les paramètres : /logo/logo.png?v=1797902650p
+#   v     change à chaque import, pour que le navigateur recharge l'image ;
+#   p     (lettre finale) : logo « préparé » — recadré au plus près de son dessin et lisible sur fond sombre.
+# Seul un logo préparé est repris en bas des documents : non recadré, il n'y serait qu'un point illisible.
+RE_LOGO = re.compile(re.escape(BASE_PATH) + r'/logo/(?P<fichier>logo\.(?P<ext>png|jpg|gif|webp))(\?v=\d+(?P<pret>p)?)?')
+
+
+def adresse_logo(fichier, pret):
+    return f"{BASE_PATH}/logo/{fichier}?v={int(time.time())}{'p' if pret else ''}"
+
+
+def logo_pret(adresse):
+    """Vrai si l'adresse est celle d'un logo importé et préparé."""
+    m = RE_LOGO.fullmatch(adresse or '')
+    return bool(m and m.group('pret'))
+
+
+def preparer_fichier_logo(dossier, fichier):
+    """Prépare sur place le fichier du logo d'une société (voir logo.py) : marges retirées, logo foncé passé en clair.
+    Renvoie True si le fichier est maintenant prêt, False s'il n'a pas pu être traité (autre format que PNG, fichier
+    illisible) : il reste alors tel quel. L'image d'origine est gardée à côté, hors d'atteinte du site."""
+    if not fichier.endswith('.png'):
+        return False
+    chemin = os.path.join(dossier, fichier)
+    try:
+        with open(chemin, 'rb') as f:
+            donnees = f.read()
+        constat = logo.preparer(donnees)
+        if constat['png']:
+            with open(os.path.join(dossier, 'logo-origine.png'), 'wb') as f:
+                f.write(donnees)
+            with open(chemin + '.tmp', 'wb') as f:        # écrit à côté puis mis en place d'un coup : jamais de logo à moitié écrit
+                f.write(constat['png'])
+            os.replace(chemin + '.tmp', chemin)
+        return True
+    except Exception:          # fichier illisible, variante de PNG inattendue, disque plein… : le logo reste tel quel
+        return False
+
+
 def q(sql, params=()):
     return db().execute(sql, params)
 
@@ -647,8 +687,26 @@ def init_db():
             _vers_espace(conn, PREFIXE_SCHEMA + esp['code'])
             _installer_tables(conn)
             conn.commit()                    # une société après l'autre
+            _reprendre_logo(conn, esp['code'])
     finally:
         conn.close()
+
+
+def _reprendre_logo(conn, code):
+    """Logo importé avant que le logiciel ne sache le préparer (adresse sans la marque « p ») : préparé une fois,
+    au démarrage. Un échec laisse le logo tel quel et n'empêche jamais le démarrage."""
+    try:
+        _vers_espace(conn, PREFIXE_SCHEMA + code)
+        ligne = conn.execute("SELECT logo_url FROM societe WHERE id = 1").fetchone()
+        m = RE_LOGO.fullmatch((ligne['logo_url'] if ligne else '') or '')
+        if m and not m.group('pret') and preparer_fichier_logo(dossier_logos(code), m.group('fichier')):
+            conn.execute("UPDATE societe SET logo_url = %s WHERE id = 1", (adresse_logo(m.group('fichier'), True),))
+            print(f"[facturna] Logo de la société « {code} » préparé pour les documents "
+                  f"(recadré, lisible sur fond sombre).", flush=True)
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f"[facturna] Logo de la société « {code} » laissé tel quel : {e}", flush=True)
 
 
 def creer_espace(code, nom, admin_user, admin_pwd, admin_nom='Administrateur'):

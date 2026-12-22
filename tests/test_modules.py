@@ -241,5 +241,126 @@ check('téléphone : listes de comptes en fiches, colonnes secondaires des docum
       all('<table data-cartes="oui">' in lire('templates', f) for f in ('utilisateurs.html', 'plateforme_operateurs.html'))
       and lire('templates', 'documents.html').count('data-mobile="non"') == 2)
 
+# ── Logo d'une société : lecture d'un PNG, recadrage, passage en clair (logo.py, sans bibliothèque d'images) ──
+# Les fichiers d'essai sont fabriqués à la main, dans toutes les variantes du format ; test_ecran.py fait vérifier
+# par un vrai navigateur que cette fabrication suit bien la norme.
+import logo
+from outils import motif, png_essai
+
+
+def essai_lecture(nom, genre, bits, lignes, attendu, **options):
+    """Le fichier est lu avec chaque filtre de ligne, seul puis en alternance : les points doivent être ceux attendus."""
+    largeur, hauteur = options.pop('largeur'), len(lignes)
+    rates = []
+    for filtres in ((0,), (1,), (2,), (3,), (4,), (0, 1, 2, 3, 4), (4, 3, 2, 1, 0)):
+        try:
+            lu = logo.lire_png(png_essai(largeur, hauteur, genre, bits, lignes, filtres, **options))
+            if lu != (largeur, hauteur, bytearray(attendu)):
+                rates.append(filtres)
+        except Exception as e:
+            rates.append((filtres, repr(e)))
+    check(f'logo : lecture d\'un PNG {nom}, quel que soit le filtre de ses lignes', rates == [], rates)
+
+
+L, H = 9, 7
+couleurs = motif(L * H * 4)                                             # rouge, vert, bleu, opacité
+essai_lecture('en couleurs avec opacité', 6, 8, [couleurs[y * L * 4:(y + 1) * L * 4] for y in range(H)], couleurs, largeur=L)
+rvb = motif(L * H * 3, 1)
+essai_lecture('en couleurs sans opacité', 2, 8, [rvb[y * L * 3:(y + 1) * L * 3] for y in range(H)],
+              b''.join(rvb[i:i + 3] + b'\xff' for i in range(0, len(rvb), 3)), largeur=L)
+cle = rvb[12:15]                                                        # couleur du 5e point, déclarée transparente
+essai_lecture('en couleurs avec une couleur transparente', 2, 8, [rvb[y * L * 3:(y + 1) * L * 3] for y in range(H)],
+              b''.join(rvb[i:i + 3] + (b'\x00' if rvb[i:i + 3] == cle else b'\xff') for i in range(0, len(rvb), 3)),
+              largeur=L, trns=b''.join(bytes([0, v]) for v in cle))
+ga = motif(L * H * 2, 2)
+essai_lecture('en gris avec opacité', 4, 8, [ga[y * L * 2:(y + 1) * L * 2] for y in range(H)],
+              b''.join(bytes([ga[i]] * 3 + [ga[i + 1]]) for i in range(0, len(ga), 2)), largeur=L)
+gris = motif(L * H, 3)
+essai_lecture('en gris avec un gris transparent', 0, 8, [gris[y * L:(y + 1) * L] for y in range(H)],
+              b''.join(bytes([v] * 3 + [0 if v == gris[4] else 255]) for v in gris), largeur=L, trns=bytes([0, gris[4]]))
+seize = motif(L * H * 8, 4)                                             # 16 bits par valeur : l'octet de poids fort est gardé
+essai_lecture('en couleurs sur 16 bits', 6, 16, [seize[y * L * 8:(y + 1) * L * 8] for y in range(H)], seize[0::2], largeur=L)
+palette = motif(4 * 3, 5)                                               # quatre couleurs, la 3e à demi transparente, la 4e invisible
+numeros = [(x + 2 * y) % 4 for y in range(H) for x in range(L)]
+opacite_palette = [255, 255, 128, 0]
+attendu_palette = b''.join(palette[3 * i:3 * i + 3] + bytes([opacite_palette[i]]) for i in numeros)
+essai_lecture('à palette (8 bits)', 3, 8, [bytes(numeros[y * L:(y + 1) * L]) for y in range(H)], attendu_palette,
+              largeur=L, palette=palette, trns=bytes(opacite_palette))
+
+
+def tasser(valeurs, bits):
+    """Range des valeurs de 1, 2 ou 4 bits dans des octets, les premières en tête (une ligne de PNG)."""
+    sortie = bytearray((len(valeurs) * bits + 7) // 8)
+    for i, v in enumerate(valeurs):
+        sortie[i * bits // 8] |= v << (8 - bits - (i * bits) % 8)
+    return bytes(sortie)
+
+
+essai_lecture('à palette (2 bits)', 3, 2, [tasser(numeros[y * L:(y + 1) * L], 2) for y in range(H)], attendu_palette,
+              largeur=L, palette=palette, trns=bytes(opacite_palette))
+for bits in (1, 2, 4):
+    maxi = (1 << bits) - 1
+    niveaux = [(x * 3 + y) % (maxi + 1) for y in range(H) for x in range(L)]
+    essai_lecture(f'en gris sur {bits} bit(s)', 0, bits, [tasser(niveaux[y * L:(y + 1) * L], bits) for y in range(H)],
+                  b''.join(bytes([v * 255 // maxi] * 3 + [255]) for v in niveaux), largeur=L)
+
+relu = logo.lire_png(logo.ecrire_png(L, H, couleurs))
+check('logo : un PNG écrit par le module se relit à l\'identique', relu == (L, H, bytearray(couleurs)))
+vrai = open(os.path.join(RACINE, 'static', 'logo-fonce.png'), 'rb').read()      # écrit par un autre logiciel
+lu = logo.lire_png(vrai)
+check('logo : le logo du logiciel (fichier réel) est lu à sa taille', lu[:2] == image_png('logo-fonce.png')[:2] and len(lu[2]) == lu[0] * lu[1] * 4, lu[:2])
+
+
+def illisible(donnees):
+    try:
+        logo.lire_png(donnees)
+        return False
+    except logo.Illisible:
+        return True
+
+
+bon = png_essai(L, H, 6, 8, [couleurs[y * L * 4:(y + 1) * L * 4] for y in range(H)])
+check('logo : fichier refusé proprement s\'il n\'est pas un PNG, s\'il est tronqué ou abîmé',
+      illisible(b'GIF89a' + bytes(40)) and illisible(b'') and illisible(bon[:60]) and illisible(bon[:40] + bytes(len(bon) - 40))
+      and illisible(b'\x89PNG\r\n\x1a\n'))
+check('logo : PNG entrelacé ou démesuré laissé de côté (sans rien décompresser)',
+      illisible(png_essai(L, H, 6, 8, [couleurs[y * L * 4:(y + 1) * L * 4] for y in range(H)], entrelace=1))
+      and illisible(png_essai(100000, 100000, 6, 8, [bytes(8)])) and illisible(png_essai(L, H + 3, 6, 8, [couleurs[:L * 4]])))
+
+
+def dessin(largeur, hauteur, fond, x, y, lw, lh, point):
+    """Image unie (fond) portant un rectangle (point) : quatre octets par point."""
+    lignes = []
+    for j in range(hauteur):
+        ligne = bytearray(bytes(fond) * largeur)
+        if y <= j < y + lh:
+            ligne[x * 4:(x + lw) * 4] = bytes(point) * lw
+        lignes.append(bytes(ligne))
+    return png_essai(largeur, hauteur, 6, 8, lignes, (4, 1, 2))
+
+
+BLEU, VIDE = (30, 79, 163, 255), (0, 0, 0, 0)
+marges = dessin(60, 40, VIDE, 15, 12, 20, 8, BLEU)
+r = logo.preparer(marges)
+points = logo.lire_png(r['png'])
+check('logo : les marges vides sont retirées (60 × 40 → 20 × 8, le dessin seul)',
+      (r['largeur'], r['hauteur'], r['origine'], r['transparent']) == (20, 8, (60, 40), True) and points[:2] == (20, 8), r)
+check('logo : un logo foncé est passé en clair, sans toucher à sa forme',
+      r['fonce'] and r['clair'] and set(bytes(points[2][i:i + 4]) for i in range(0, 640, 4)) == {bytes(logo.CLAIR) + b'\xff'}, r)
+r = logo.preparer(marges, clair=False)
+check('logo : sur demande, il garde ses couleurs et n\'est que recadré',
+      r['fonce'] and not r['clair'] and logo.lire_png(r['png'])[2] == bytearray(bytes(BLEU) * 160), r)
+check('logo : un logo déjà préparé n\'est plus modifié', logo.preparer(logo.preparer(marges)['png'])['png'] is None)
+r = logo.preparer(dessin(30, 10, (241, 233, 219, 255), 0, 0, 30, 10, (241, 233, 219, 255)))
+check('logo : une image unie est gardée entière', (r['largeur'], r['hauteur'], r['png']) == (30, 10, None), r)
+r = logo.preparer(dessin(40, 30, VIDE, 0, 0, 40, 30, (241, 233, 219, 255)))
+check('logo : un logo clair et bien cadré est laissé tel quel', (r['fonce'], r['clair'], r['png']) == (False, False, None), r)
+r = logo.preparer(dessin(50, 40, (255, 255, 255, 255), 10, 15, 20, 5, (0, 0, 0, 255)))
+check('logo : une image à fond plein est recadrée à son dessin, jamais passée en clair',
+      (r['largeur'], r['hauteur'], r['transparent'], r['fonce'], r['clair']) == (20, 5, False, False, False)
+      and logo.lire_png(r['png'])[2] == bytearray(b'\x00\x00\x00\xff' * 100), r)
+r = logo.preparer(dessin(50, 40, VIDE, 10, 15, 20, 5, (30, 79, 163, 12)))
+check('logo : des points presque invisibles ne comptent pas comme du dessin', (r['largeur'], r['hauteur'], r['png']) == (50, 40, None), r)
+
 print('\nÉCHECS :', fails if fails else 'aucun')
 sys.exit(1 if fails else 0)

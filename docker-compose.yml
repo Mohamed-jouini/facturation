@@ -42,7 +42,10 @@ services:
       retries: 20
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}       # donnée par mettre-a-jour.sh, affichée dans la console
     image: facturna-app
     restart: unless-stopped
     <<: *logs
@@ -65,7 +68,10 @@ services:
 
   # Relances automatiques des factures impayées : une passe par jour (Paramètres → E-mail)
   relances:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}       # donnée par mettre-a-jour.sh, affichée dans la console
     image: facturna-app
     restart: unless-stopped
     <<: *logs

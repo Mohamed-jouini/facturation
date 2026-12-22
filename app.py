@@ -38,6 +38,9 @@ DATABASE_URL = os.environ.get(
 BASE_PATH = os.environ.get('BASE_PATH', '').rstrip('/')
 LOGO_DIR = os.environ.get('LOGO_DIR', '/data/logos')
 APP_NAME = os.environ.get('APP_NAME', 'Facturna')
+# Version en service : identifiant du dernier changement, donné à la construction par mettre-a-jour.sh.
+# Visible dans la console de l'administrateur et à l'adresse /healthz.
+VERSION = re.sub(r'[^A-Za-z0-9._-]', '', os.environ.get('FACTURNA_VERSION', ''))[:20] or 'dev'
 
 app = Flask(__name__)
 PRODUCTION = os.environ.get('COOKIE_SECURE', '0') == '1'
@@ -793,7 +796,7 @@ def nb(value):
 @app.context_processor
 def inject_globals():
     u = g.get('user')
-    return {'BASE': BASE_PATH, 'APP_NAME': APP_NAME, 'DOC_TYPES': DOC_TYPES, 'ETATS': ETATS,
+    return {'BASE': BASE_PATH, 'APP_NAME': APP_NAME, 'VERSION': VERSION, 'DOC_TYPES': DOC_TYPES, 'ETATS': ETATS,
             'TYPES_AUTO': TYPES_AUTO, 'TYPES_STATUT': TYPES_STATUT, 'TYPES_FISCAUX': TYPES_FISCAUX,
             'TRANSFORMATIONS': TRANSFORMATIONS, 'MODES_REGLEMENT': MODES_REGLEMENT,
             'MODES_RETENUE': MODES_RETENUE,
@@ -997,7 +1000,7 @@ def entetes(resp):
 @app.route('/healthz')
 def healthz():
     one("SELECT 1 AS ok")
-    return 'ok'
+    return f'ok {VERSION}'
 
 
 def connexion_bloquee(marque, username, ip):
@@ -1046,12 +1049,26 @@ def session_plateforme_valide():
                 and time.time() - session.get('t0', 0) <= SESSION_MAX)
 
 
+def accueil_session():
+    """Accueil de la personne déjà connectée : '/' pour un utilisateur de société, '/plateforme' pour
+    un administrateur général, None si personne n'est connecté (ou si la session n'est plus valable).
+
+    Sert aux deux pages de connexion : quelqu'un de connecté qui y revient (flèche « retour » du
+    navigateur, favori) est renvoyé chez lui au lieu de revoir un formulaire de connexion."""
+    if session_societe_valide():
+        return '/'
+    if session_plateforme_valide():
+        return '/plateforme'
+    return None
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     nxt = suite_sure(request.values.get('next', ''))
-    # Déjà connecté (flèche « retour » du navigateur, favori…) : on reste dans son espace
-    if request.method == 'GET' and session_societe_valide():
-        return go(nxt)
+    if request.method == 'GET':
+        accueil = accueil_session()
+        if accueil:
+            return go(nxt if accueil == '/' else accueil)
     # Code proposé : celui du lien (…/login?societe=code) ou le dernier utilisé sur ce poste
     code = (request.args.get('societe') or request.cookies.get(COOKIE_SOCIETE) or '').strip().lower()[:20]
     if request.method == 'GET' and not code:

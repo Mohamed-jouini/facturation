@@ -272,7 +272,8 @@ Toutes les commandes se lancent depuis `/opt/facturna`.
 | État | `sudo docker compose ps` |
 | Journaux | `sudo docker compose logs -f app` |
 | Redémarrer | `sudo docker compose restart` |
-| Mettre à jour après modification du code | `sudo docker compose up -d --build` |
+| Mettre à jour (dernière version de GitHub) | `sudo bash mettre-a-jour.sh` — récupère, reconstruit, relance, puis affiche la version en service |
+| Connaître la version en service | Console de l'administrateur, sous son nom ; ou `https://DOMAINE/healthz` |
 | Arrêter | `sudo docker compose down` (les données restent dans les volumes) |
 | Sauvegarder | `sudo bash backup.sh` (fichiers chiffrés dans `backups/`) |
 | Vérifier une sauvegarde | `sudo bash restore.sh --verifier backups/<fichier>.gpg` |
@@ -398,7 +399,7 @@ python tests/lancer.py
 Ils démarrent leur propre PostgreSQL jetable, envoient les e-mails à un faux serveur local et
 fabriquent de vrais PDF avec Chrome, Edge ou Chromium. La suite `test_espaces.py` crée deux
 sociétés et vérifie que rien ne passe de l'une à l'autre, puis sauvegarde et restaure la base
-avec `pg_dump` et `psql`. Puis, sur le serveur : `sudo docker compose up -d --build`.
+avec `pg_dump` et `psql`. Puis envoyez sur GitHub (`git push`) et, sur le serveur : `sudo bash mettre-a-jour.sh`.
 
 ## Fichiers
 

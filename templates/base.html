@@ -202,7 +202,7 @@
       {{ lien('/plateforme/journal', 'journal', 'Journal', p.startswith('/plateforme/journal')) }}
     </nav>
     <div class="bottom">
-      {{ profil(pf_user.nom or pf_user.username, 'Plateforme') }}
+      {{ profil(pf_user.nom or pf_user.username, 'Plateforme · version ' ~ VERSION, 'Version du logiciel en service : ' ~ VERSION) }}
       {{ lien('/plateforme/compte', 'compte', 'Mon compte', p.startswith('/plateforme/compte')) }}
       <form method="POST" action="{{ BASE }}/plateforme/logout">
         <button type="submit" class="nav-link">{{ ico('deconnexion') }}<span>Déconnexion</span></button>
@@ -267,6 +267,11 @@
   </main>
 </div>
 {% endif %}
+<script>
+  // Page ressortie de la mémoire du navigateur par les flèches « retour » ou « avance » : on la redemande
+  // au serveur. Après une déconnexion, l'ancien écran ne réapparaît donc jamais.
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { window.location.reload(); } });
+</script>
 {% block extra_script %}{% endblock %}
 </body>
 </html>

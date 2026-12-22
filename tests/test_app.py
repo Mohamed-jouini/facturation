@@ -35,7 +35,8 @@ check('déjà connecté : la page de connexion (flèche « retour ») renvoie da
 check('1re connexion : changement de mot de passe imposé', c.get('/').headers.get('Location') == '/compte')
 r = post(c, '/compte/mot-de-passe', {'actuel': MDP_INITIAL, 'nouveau': MDP, 'confirmation': MDP})
 check('mot de passe initial remplacé', r.headers.get('Location') == '/' and c.get('/').status_code == 200)
-check('healthz', c.get('/healthz').status_code == 200)
+r = c.get('/healthz')
+check('healthz : répond « ok » suivi de la version en service', r.status_code == 200 and r.text == f'ok {A.VERSION}' and A.VERSION == 'dev', r.text)
 
 # ── Paramètres ──
 post(c, '/parametres', {'raison_sociale': 'D-Technology', 'matricule_fiscal': '1234567A/A/M/000',

@@ -21,6 +21,11 @@ COPY --chown=facturna:facturna templates ./templates
 # Logo du logiciel et icône de l'onglet
 COPY --chown=facturna:facturna static ./static
 
+# Version en service (identifiant du dernier changement), donnée par mettre-a-jour.sh ; « dev » sinon.
+# Placée en dernier : changer de version ne refait ni l'installation de Chromium ni celle de Python.
+ARG VERSION=dev
+ENV FACTURNA_VERSION=${VERSION}
+
 USER facturna
 EXPOSE 5007
 # 3 processus : un PDF ou un envoi d'e-mail en cours ne bloque pas les autres écrans

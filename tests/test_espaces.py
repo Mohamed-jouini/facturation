@@ -133,6 +133,21 @@ ta, tb = a.get('/compte').text, bt.get('/compte').text
 check('chacun voit le nom et le code de sa propre société',
       'Alpha SARL' in ta and '<strong>alpha</strong>' in ta and 'Beta &amp; Fils' in tb and '<strong>beta</strong>' in tb
       and 'Alpha SARL' not in tb and 'Beta' not in ta)
+# Flèche « retour » du navigateur : quelqu'un de connecté ne revoit jamais un formulaire de connexion
+r1, r2 = a.get('/login'), a.get('/plateforme/login')
+check("connecté à une société : les deux pages de connexion renvoient dans son espace",
+      (r1.status_code, r1.headers.get('Location'), r2.status_code, r2.headers.get('Location')) == (302, '/', 302, '/'),
+      (r1.status_code, r1.headers.get('Location'), r2.status_code, r2.headers.get('Location')))
+r1, r2 = pf.get('/plateforme/login'), pf.get('/login')
+check("connecté comme administrateur général : les deux pages de connexion renvoient dans la console",
+      (r1.status_code, r1.headers.get('Location'), r2.status_code, r2.headers.get('Location')) == (302, '/plateforme', 302, '/plateforme'),
+      (r1.status_code, r1.headers.get('Location'), r2.status_code, r2.headers.get('Location')))
+check("… et ils y arrivent bien, sans boucle", a.get('/').status_code == 200 and pf.get('/plateforme').status_code == 200)
+quitte = A.app.test_client()
+connexion(quitte, 'admin', 'Alpha-Definitif-11', code='alpha')
+post(quitte, '/logout')
+check("après déconnexion : les pages de connexion s'affichent de nouveau, dans les deux onglets",
+      quitte.get('/login').status_code == 200 and quitte.get('/plateforme/login').status_code == 200 and quitte.get('/').status_code == 302)
 t = A.app.test_client().get('/login').text
 check("plusieurs sociétés : la page de connexion ne révèle aucun code ni aucun nom de société",
       'name="societe" value=""' in t and not any(x in t for x in ('alpha', 'beta', 'Alpha', 'Beta')))

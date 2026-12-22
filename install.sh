@@ -73,7 +73,7 @@ fi
 
 # ── 5. Construction et démarrage ──────────────────────────────────────────────
 echo "==> Construction et démarrage des conteneurs…"
-docker compose up -d --build
+VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo dev)" docker compose up -d --build
 
 echo "==> Attente du démarrage de l'application…"
 for _ in $(seq 1 30); do

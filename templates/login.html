@@ -198,5 +198,10 @@
     </div>
   </div>
 </main>
+<script>
+  // Page ressortie de la mémoire du navigateur par les flèches « retour » ou « avance » : on la redemande
+  // au serveur, qui renvoie dans son espace la personne déjà connectée.
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { window.location.reload(); } });
+</script>
 </body>
 </html>

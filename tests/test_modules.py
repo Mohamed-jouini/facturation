@@ -137,5 +137,28 @@ check('logo : les quatre fichiers sont des PNG à fond transparent, à la bonne 
 docker = io.open(os.path.join(RACINE, 'Dockerfile'), encoding='utf-8').read()
 check("logo : le dossier static est copié dans l'image Docker", 'static ./static' in docker)
 
+# ── Déploiement : version en service, mise à jour, pages gardées en mémoire par le navigateur ──
+import shutil
+import subprocess
+import yaml
+compose = yaml.safe_load(io.open(os.path.join(RACINE, 'docker-compose.yml'), encoding='utf-8'))
+constructions = [compose['services'][s].get('build') for s in ('app', 'relances')]
+check('version : transmise à la construction des deux conteneurs, et retenue dans l\'image',
+      constructions == [{'context': '.', 'args': {'VERSION': '${VERSION:-dev}'}}] * 2
+      and 'ARG VERSION=dev' in docker and 'ENV FACTURNA_VERSION=${VERSION}' in docker, constructions)
+check('proxy : adresse servie et certificat interne réglables par .env',
+      compose['services']['caddy']['environment'].get('SITE') == '${SITE:-${DOMAIN}}'
+      and compose['services']['caddy']['environment'].get('TLS') == '${TLS:-}')
+bash = shutil.which('bash')
+if bash:
+    faux = [s for s in ('install.sh', 'mettre-a-jour.sh', 'backup.sh', 'restore.sh', 'securiser-serveur.sh')
+            if subprocess.run([bash, '-n', s], cwd=RACINE, capture_output=True).returncode != 0]
+    check('scripts du serveur : syntaxe correcte, fins de ligne Unix',
+          faux == [] and not any(b'\r' in open(os.path.join(RACINE, s), 'rb').read()
+                                 for s in ('install.sh', 'mettre-a-jour.sh', 'backup.sh', 'restore.sh', 'securiser-serveur.sh', 'Caddyfile', 'Dockerfile')), faux)
+gardees = [f for f in ('base.html', 'login.html')
+           if "addEventListener('pageshow'" not in io.open(os.path.join(RACINE, 'templates', f), encoding='utf-8').read()]
+check('flèches du navigateur : une page ressortie de sa mémoire est redemandée au serveur', gardees == [], gardees)
+
 print('\nÉCHECS :', fails if fails else 'aucun')
 sys.exit(1 if fails else 0)

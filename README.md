@@ -20,6 +20,7 @@ numérotation, ses utilisateurs) ; l'hébergeur les crée et les suit depuis une
 | **Exports** | Journaux des ventes et des achats, état de TVA, règlements, retenues, échéancier : en Excel (.xlsx) ou CSV |
 | **E-mail** | Envoi d'un document en PDF depuis sa fiche, **relances automatiques** des factures en retard |
 | **Utilisateurs** | Dans chaque société : plusieurs comptes avec 3 rôles : administrateur (tout), utilisateur (ventes, achats, tiers, TVA), lecture seule (consultation et impression). Gestion dans le menu **Utilisateurs** (administrateurs de la société) ; chacun change son mot de passe dans **Mon compte** |
+| **Téléphone** | Tous les écrans s'adaptent au téléphone et à la tablette : menu coulissant, listes en fiches, saisie d'une facture au doigt ; le site s'ajoute à l'écran d'accueil comme une application (voir « Sur téléphone ») |
 | **Divers** | Tableau de bord, exercices comptables, paramètres société (logo, RIB, préfixes) |
 
 Règles de calcul : HT et TVA sont arrondis au millime ligne par ligne (dans PostgreSQL).
@@ -74,6 +75,34 @@ lourde (plusieurs centaines de Mo) et sa première construction plus longue.
 **Déclarations → Exports** : choisir la période, puis télécharger chaque état en Excel ou en CSV,
 ou « Tout dans un seul classeur Excel ». Le CSV utilise « ; » et la virgule décimale (Excel en
 français). Chaque export est noté dans le journal de sécurité.
+
+### Sur téléphone
+
+Rien à installer : on ouvre la même adresse dans le navigateur du téléphone, avec les mêmes
+identifiants. L'affichage change tout seul selon la largeur de l'écran.
+
+- **Menu** : le bouton à trois traits, en haut à gauche, fait glisser le menu ; on le referme par
+  la croix ou en touchant à côté. Le bouton **+** doré, en haut à droite, ouvre une nouvelle facture.
+- **Listes** (factures, clients, échéancier, journal…) : chaque ligne devient une fiche, le nom de
+  la colonne écrit au-dessus de chaque valeur. Dans la liste des documents, les filtres sont
+  repliés derrière le bouton **Filtres**, et seuls le net à payer et le reste dû sont affichés
+  (le détail HT / TVA est sur la fiche du document).
+- **Saisie d'un document** : chaque ligne d'article est un bloc avec ses champs étiquetés ;
+  « Ajouter une ligne » et « Retirer la ligne » sont de grands boutons.
+- **Envoyer, mot de passe…** : ces petites fenêtres s'ouvrent en bas de l'écran ; on les referme
+  en touchant en dehors.
+- **Tablette** : même barre et même menu coulissant ; les listes restent des tableaux, et la liste
+  des documents masque aussi les colonnes HT et TVA pour tenir dans la largeur.
+- **Impression** : la facture s'ouvre telle qu'elle sera imprimée (page A4, à agrandir avec deux
+  doigts) ; le bouton **PDF** de la fiche donne le fichier à partager.
+
+**Ajouter à l'écran d'accueil** (le logiciel s'ouvre alors en plein écran, avec son icône) :
+
+- Android (Chrome) : menu ⋮ → « Ajouter à l'écran d'accueil » ou « Installer l'application ».
+- iPhone (Safari) : bouton Partager → « Sur l'écran d'accueil ».
+
+Cela ne fonctionne qu'en ligne : sans connexion au serveur, rien ne s'affiche. La première
+ouverture depuis l'icône redemande les identifiants.
 
 ## Plusieurs sociétés
 
@@ -374,7 +403,9 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
 | Les couleurs, le menu latéral, l'allure générale | `templates/base.html` : les couleurs sont les variables en tête du bloc `<style>` (`--olive`, `--gold`, `--bg`, `--card`…) ; changer une valeur change tous les écrans |
 | L'habillage de la facture imprimée | `templates/document_pdf.html` (indépendant des couleurs des écrans) |
-| Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` et `icone-192.png` (onglet du navigateur). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom. À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
+| Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` (onglet du navigateur), `icone-192.png` et `icone-512.png` (icône d'application). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom et de la même taille. Deux autres sont **pleins**, sans transparence, pour l'écran d'accueil des téléphones : `icone-apple.png` (180 × 180, iPhone) et `icone-pleine-512.png` (Android, symbole dans les 60 % du centre car le téléphone découpe les bords). À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
+| Le nom, les couleurs ou les icônes de l'application installée sur un téléphone | `static/manifest.json` |
+| L'affichage sur téléphone | `templates/base.html`, les deux blocs `@media` en fin de `<style>` : sous 860 px le menu devient un volet coulissant, sous 700 px les textes grossissent et les tableaux passent en fiches. Un tableau de 5 colonnes ou plus passe en fiches tout seul ; sur la balise `<table>`, `data-cartes="oui"` le force et `data-cartes="non"` l'en empêche ; sur un `<th>`, `data-mobile="non"` masque la colonne sur téléphone et sur tablette (sous 860 px). N'écrivez pas de largeur fixe de plus de 260 px dans une page : elle sortirait d'un petit écran (les tests le vérifient) |
 | La page de connexion (carte à deux onglets, illustration, couleurs) | `templates/login.html` — mêmes couleurs que les écrans, reprises dans les variables `--olive`, `--or`, `--fond`, `--carte` en tête du fichier |
 | Le schéma de la base, la sécurité, les comptes, la séparation des sociétés | `app.py` |
 
@@ -399,7 +430,11 @@ python tests/lancer.py
 Ils démarrent leur propre PostgreSQL jetable, envoient les e-mails à un faux serveur local et
 fabriquent de vrais PDF avec Chrome, Edge ou Chromium. La suite `test_espaces.py` crée deux
 sociétés et vérifie que rien ne passe de l'une à l'autre, puis sauvegarde et restaure la base
-avec `pg_dump` et `psql`. Puis envoyez sur GitHub (`git push`) et, sur le serveur : `sudo bash mettre-a-jour.sh`.
+avec `pg_dump` et `psql`. La suite `test_ecran.py` affiche une trentaine d'écrans dans ce même
+navigateur, à la largeur d'un téléphone (320 et 380 px), d'une tablette et d'un ordinateur : elle
+échoue si quelque chose dépasse de l'écran, si un champ fait moins de 16 px, ou si le menu
+coulissant ne s'ouvre plus. Si vous ajoutez un écran, ajoutez son adresse à la liste en tête de
+ce fichier. Puis envoyez sur GitHub (`git push`) et, sur le serveur : `sudo bash mettre-a-jour.sh`.
 
 ## Fichiers
 
@@ -420,12 +455,13 @@ fichiers.py          contrôle des fichiers envoyés
 montant_lettres.py   montants en lettres
 migrate_sqlite.py    reprise de l'ancienne base SQLite dans l'espace d'une société
 templates/           pages HTML
-static/              logo du logiciel et icône de l'onglet du navigateur
+static/              logo du logiciel, icônes (onglet, écran d'accueil du téléphone) et manifest.json
 tests/               tests automatiques (python tests/lancer.py)
 Dockerfile           image de l'application (gunicorn, Chromium, utilisateur non-root)
 docker-compose.yml   db + app + relances + caddy
 Caddyfile            reverse proxy HTTPS
 install.sh           installation Ubuntu 24.04
+mettre-a-jour.sh     mise à jour depuis GitHub (récupère, reconstruit, relance, affiche la version)
 securiser-serveur.sh pare-feu, fail2ban, mises à jour automatiques, sauvegarde quotidienne
 backup.sh            sauvegarde chiffrée base + logos
 restore.sh           vérification et restauration d'une sauvegarde

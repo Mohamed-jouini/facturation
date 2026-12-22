@@ -3,6 +3,8 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
+{#- Téléphone : la feuille A4 (794 px) est montrée en entier, réduite à la largeur de l'écran ; sans effet à l'impression -#}
+<meta name="viewport" content="width=840">
 <title>Certificat de retenue {{ r.reference }}</title>
 <style>
   @page { size: A4; margin: 16mm 18mm; }
@@ -11,6 +13,11 @@
   .page { width: 210mm; min-height: 297mm; margin: 10mm auto; background: #fff; padding: 16mm 18mm; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
   @media print { body { background: #fff; } .page { margin: 0; padding: 0; width: auto; min-height: 0; box-shadow: none; } .no-print { display: none !important; } }
   .btn-print { position: fixed; top: 14px; right: 14px; background: #151413; color: #DDBB7C; border: 1px solid #B8914F; padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px "Segoe UI", Arial, sans-serif; }
+  /* Téléphone : la page étant réduite, le bouton devient une grande barre au-dessus de la feuille (jamais imprimée) */
+  @media screen and (max-device-width: 600px) {
+    .btn-print { position: static; display: block; width: 210mm; margin: 10mm auto 0; padding: 26px; border-radius: 14px; font-size: 30px; }
+    .page { margin-top: 6mm; }
+  }
   .entete { text-align: center; margin-bottom: 8mm; }
   .entete .pays { font-size: 9pt; letter-spacing: .12em; text-transform: uppercase; color: #6E675C; }
   h1 { font-size: 14pt; margin-top: 3mm; text-transform: uppercase; letter-spacing: .03em; line-height: 1.35; }

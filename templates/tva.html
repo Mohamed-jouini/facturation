@@ -12,7 +12,13 @@
   .solde.credit .montant { color:#34B457; }
   .calc { font-size:13px; color:var(--text-2); }
   .print-title { display:none; }
-  @media(max-width:900px){ .cols { grid-template-columns:1fr; } }
+  @media(max-width:900px){ .cols { grid-template-columns:1fr; gap:0; } }
+  /* Téléphone : les douze mois sur une seule ligne, que l'on fait glisser du doigt */
+  @media screen and (max-width:700px){
+    .mois { flex-wrap:nowrap; overflow-x:auto; padding-bottom:6px; margin-bottom:10px; -webkit-overflow-scrolling:touch; }
+    .mois .btn { flex:none; }
+    .solde { padding:14px 16px; } .solde .montant { font-size:22px; }
+  }
   @media print { .print-title { display:block; margin-bottom:12px; } .cols { grid-template-columns:1fr 1fr; } }
 </style>
 {% endblock %}
@@ -24,9 +30,9 @@
 </div>
 
 <div class="no-print">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-    <h2 style="font-size:18px;color:var(--blue-3)">{{ ico('tva') }} TVA — du {{ du|date_fr }} au {{ au|date_fr }}</h2>
-    <div style="display:flex;gap:8px">
+  <div class="entete-page" style="margin-bottom:12px">
+    <h2>{{ ico('tva') }} TVA — du {{ du|date_fr }} au {{ au|date_fr }}</h2>
+    <div class="actions">
       <a href="{{ BASE }}/exports/tva.xlsx?du={{ du }}&au={{ au }}" class="btn btn-secondary">{{ ico('telecharger') }} Excel</a>
       <button onclick="window.print()" class="btn btn-secondary">{{ ico('imprimer') }} Imprimer</button>
     </div>

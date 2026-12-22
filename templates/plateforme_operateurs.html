@@ -11,6 +11,12 @@
     border-radius:12px; box-shadow:0 14px 36px rgba(72,64,54,.18); padding:14px; display:flex; flex-direction:column; gap:8px; width:260px; }
   .inactif td { opacity:.55; } .inactif td.actions { opacity:1; }
   .aide { font-size:12px; color:var(--ink-2); line-height:1.8; margin-top:14px; }
+  @media screen and (max-width:700px) {
+    .u-form input[type=text] { width:100%; }
+    .u-form .btn { margin-left:auto; }
+    .aide { font-size:13px; line-height:1.6; }
+    .aide div { margin-bottom:6px; }
+  }
 </style>
 {% endblock %}
 
@@ -19,7 +25,7 @@
 
 <div class="card">
   <div style="overflow-x:auto">
-    <table>
+    <table data-cartes="oui">
       <thead><tr><th>Identifiant</th><th>Nom et état</th><th>Créé le</th><th>Actions</th></tr></thead>
       <tbody>
         {% for u in operateurs %}

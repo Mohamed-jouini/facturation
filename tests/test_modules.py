@@ -121,19 +121,28 @@ check('icônes : plus aucun emoji dans les pages', avec_emoji == [], avec_emoji)
 
 # ── Logo du logiciel (dossier static/) ──
 import struct
-attendu = {'logo-clair.png': (None, 256), 'logo-fonce.png': (None, 256), 'favicon.png': (64, 64), 'icone-192.png': (192, 192)}
+def image_png(nom):
+    """(largeur, hauteur, type de couleurs) d'un PNG du dossier static/ : type 6 = avec transparence, 2 = image pleine."""
+    with open(os.path.join(RACINE, 'static', nom), 'rb') as f:
+        debut = f.read(26)
+    if debut[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('pas un PNG')
+    return struct.unpack('>II', debut[16:24]) + (debut[25],)
+
+# nom : (largeur ou None, hauteur, type de couleurs)
+attendu = {'logo-clair.png': (None, 256, 6), 'logo-fonce.png': (None, 256, 6), 'favicon.png': (64, 64, 6),
+           'icone-192.png': (192, 192, 6), 'icone-512.png': (512, 512, 6),
+           # icônes d'écran d'accueil : pleines, sans transparence (l'iPhone noircit les coins transparents)
+           'icone-apple.png': (180, 180, 2), 'icone-pleine-512.png': (512, 512, 2)}
 mauvais = []
-for nom, (largeur, hauteur) in attendu.items():
+for nom, (largeur, hauteur, couleurs) in attendu.items():
     try:
-        with open(os.path.join(RACINE, 'static', nom), 'rb') as f:
-            debut = f.read(26)
-        w, h = struct.unpack('>II', debut[16:24])
-        # en-tête PNG, taille prévue, et couleurs avec transparence (type 6)
-        if debut[:8] != b'\x89PNG\r\n\x1a\n' or h != hauteur or (largeur and w != largeur) or debut[25] != 6:
-            mauvais.append((nom, w, h, debut[25]))
-    except OSError as e:
+        w, h, c = image_png(nom)
+        if h != hauteur or (largeur and w != largeur) or c != couleurs:
+            mauvais.append((nom, w, h, c))
+    except (OSError, ValueError) as e:
         mauvais.append((nom, str(e)))
-check('logo : les quatre fichiers sont des PNG à fond transparent, à la bonne taille', mauvais == [], mauvais)
+check('logo : les fichiers sont des PNG à la bonne taille, transparents ou pleins selon leur usage', mauvais == [], mauvais)
 docker = io.open(os.path.join(RACINE, 'Dockerfile'), encoding='utf-8').read()
 check("logo : le dossier static est copié dans l'image Docker", 'static ./static' in docker)
 
@@ -159,6 +168,78 @@ if bash:
 gardees = [f for f in ('base.html', 'login.html')
            if "addEventListener('pageshow'" not in io.open(os.path.join(RACINE, 'templates', f), encoding='utf-8').read()]
 check('flèches du navigateur : une page ressortie de sa mémoire est redemandée au serveur', gardees == [], gardees)
+
+# ── Téléphone : écran d'accueil, menu coulissant, tableaux en fiches ──
+import json
+lire = lambda *chemin: io.open(os.path.join(RACINE, *chemin), encoding='utf-8').read()
+manifeste = json.loads(lire('static', 'manifest.json'))
+check("téléphone : fiche d'application valide (nom, plein écran, couleurs du logiciel, adresses relatives)",
+      manifeste.get('name') == 'Facturna' and manifeste.get('display') == 'standalone' and manifeste.get('lang') == 'fr'
+      and manifeste.get('theme_color') == '#3A4030' and manifeste.get('background_color') == '#F2EDE3'
+      # relatives au dossier static/ : l'application reste installable derrière un préfixe d'adresse
+      and manifeste.get('start_url') == '../' and manifeste.get('scope') == '../', manifeste)
+icones_ecran, fausses = manifeste.get('icons', []), []
+for i in icones_ecran:
+    try:
+        w, h, c = image_png(i['src'])
+        if i.get('sizes') != f'{w}x{h}' or i.get('type') != 'image/png' or (i.get('purpose') == 'maskable' and c != 2):
+            fausses.append(i)
+    except (OSError, ValueError, KeyError) as e:
+        fausses.append((i, str(e)))
+check("téléphone : chaque icône annoncée existe à la taille dite ; l'icône découpable est pleine",
+      fausses == [] and {i.get('sizes') for i in icones_ecran} >= {'192x192', '512x512'}
+      and any(i.get('purpose') == 'maskable' for i in icones_ecran), fausses)
+base, connexion_html = lire('templates', 'base.html'), lire('templates', 'login.html')
+sans = [n for n, page in (('base.html', base), ('login.html', connexion_html))
+        if not all(m in page for m in ('name="viewport" content="width=device-width, initial-scale=1.0"',
+                                       'rel="manifest" href="{{ BASE }}/static/manifest.json"',
+                                       'name="theme-color" content="#3A4030"',
+                                       'rel="apple-touch-icon" href="{{ BASE }}/static/icone-apple.png"'))]
+check("téléphone : les deux gabarits annoncent l'écran, la fiche d'application et l'icône", sans == [], sans)
+check('téléphone : icône du bouton de menu', 'menu' in icones.ICONES and 'fermer' in icones.ICONES)
+styles = base[base.index('<style>'):base.index('</style>')]
+tablette = styles[styles.index('@media screen and (max-width: 860px)'):styles.index('@media screen and (max-width: 700px)')]
+telephone = styles[styles.index('@media screen and (max-width: 700px)'):styles.index('@media print')]
+check('téléphone : sous 860 px, barre en haut et menu dans un volet coulissant',
+      '.barre { display: flex' in tablette and 'transform: translateX(-104%)' in tablette and '.menu-ouvert .side { transform: none; visibility: visible;' in tablette
+      and '.barre, .voile, .fermer-menu { display: none; }' in styles[:styles.index('@media screen and (max-width: 860px)')])
+# Une feuille A4 fait 794 px de large : sans « screen », les règles du téléphone s'appliqueraient au papier
+sur_papier = [(f, r) for f in sorted(os.listdir(os.path.join(RACINE, 'templates'))) if f not in ('document_pdf.html', 'certificat.html')
+              for r in re.findall(r'@media[^{]*max-width: ?(?:860|720|700|520)px[^{]*', lire('templates', f)) if 'screen' not in r and 'print' not in r]
+check("téléphone : ses règles ne s'appliquent qu'à l'écran, jamais à l'impression", sur_papier == [], sur_papier)
+check("téléphone : menu fermé hors d'atteinte du clavier ; barre du haut et menu jamais imprimés",
+      'visibility: hidden; transition: transform .22s ease, visibility 0s linear .22s;' in tablette
+      and '.side, .barre, .voile, .flash-zone, .no-print { display: none !important; }' in styles[styles.index('@media print'):])
+check('téléphone : champs en 16 px (pas de zoom automatique sur iPhone), formulaires sur une colonne',
+      'input, select, textarea { font-size: 16px;' in telephone and '.form-grid, .form-grid.trois { grid-template-columns: minmax(0, 1fr); }' in tablette
+      and '.champ input { font-size: 16px;' in connexion_html)
+check('téléphone : tableaux larges en fiches, libellé de colonne au-dessus de chaque valeur',
+      'table.t-cartes thead { display: none; }' in telephone and 'content: attr(data-label)' in telephone
+      and "table.classList.add('t-cartes')" in base and "setAttribute('data-label'" in base and 'MutationObserver' in base)
+check("téléphone : fenêtres d'action en bas de l'écran, refermées par un appui en dehors",
+      'details.pop > .boite, details.pw[open] > form {' in tablette and "details.pop[open], details.pw[open]" in base)
+# Largeur utile dans une carte sur un téléphone de 320 px : 266 px. Au-delà, un bloc de largeur fixe sortirait de l'écran.
+ecrans = [f for f in sorted(os.listdir(os.path.join(RACINE, 'templates'))) if f not in ('document_pdf.html', 'certificat.html')]
+trop_larges, colonnes_fixes = [], []
+for f in ecrans:
+    for style in re.findall(r'style="([^"]*)"', lire('templates', f)):
+        if any(int(v) > 260 for v in re.findall(r'(?<![-\w])(?:min-)?width\s*:\s*(\d+)px', style)):
+            trop_larges.append((f, style))
+        if 'grid-template-columns' in style:
+            colonnes_fixes.append((f, style))
+check('téléphone : aucun bloc de largeur fixe supérieure à 260 px dans les écrans', trop_larges == [], trop_larges)
+check('téléphone : aucune grille figée dans une balise (elle resterait sur plusieurs colonnes)', colonnes_fixes == [], colonnes_fixes)
+imprimables = [lire('templates', f) for f in ('document_pdf.html', 'certificat.html')]
+check('téléphone : la feuille imprimable est montrée en entier (840 px de large), avec un grand bouton « Imprimer » jamais imprimé',
+      all('<meta name="viewport" content="width=840">' in p and '@media screen and (max-device-width: 600px)' in p
+          and 'class="btn-print no-print"' in p and '.no-print { display: none !important; }' in p for p in imprimables))
+exercices_html = lire('templates', 'exercices.html')
+check("téléphone : une fenêtre plus haute que l'écran défile au lieu d'être coupée",
+      'overflow-y:auto' in exercices_html[exercices_html.index('.modal-overlay {'):exercices_html.index('.modal-overlay.open')]
+      and 'margin:auto' in exercices_html[exercices_html.index('.modal {'):exercices_html.index('.modal h3')])
+check('téléphone : listes de comptes en fiches, colonnes secondaires des documents masquées',
+      all('<table data-cartes="oui">' in lire('templates', f) for f in ('utilisateurs.html', 'plateforme_operateurs.html'))
+      and lire('templates', 'documents.html').count('data-mobile="non"') == 2)
 
 print('\nÉCHECS :', fails if fails else 'aucun')
 sys.exit(1 if fails else 0)

@@ -57,6 +57,7 @@ ICONES = {
                 '<path d="M9.5 8h1M13.5 8h1M9.5 12h1M13.5 12h1"/><path d="M10.5 20.5v-4h3v4"/>',
     'cle': '<circle cx="8" cy="15.5" r="4"/><path d="M10.9 12.6 20 3.5M17 6.5l2.2 2.2M14.2 9.3l1.8 1.8"/>',
     # ── Actions ──
+    'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>',
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'fermer': '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
     'valider': '<path d="m5 12.5 4.5 4.5L19 7.5"/>',

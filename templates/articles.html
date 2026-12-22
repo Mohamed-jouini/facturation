@@ -1,11 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Catalogue d'articles{% endblock %}
+{% block extra_style %}
+<style>
+  .recherche { display:flex; gap:8px; }
+  .recherche input { width:230px; }
+  /* Téléphone : la recherche prend toute la largeur, le bouton « Nouvel article » passe dessous */
+  @media screen and (max-width:700px) {
+    .entete-page .actions { width:100%; }
+    .recherche { flex:1 1 100%; min-width:0; }
+    .recherche input { flex:1; min-width:0; width:auto; }
+  }
+</style>
+{% endblock %}
 {% block content %}
 <div class="entete-page">
   <h2>Catalogue d'articles et de services</h2>
   <div class="actions">
-    <form method="GET" style="display:flex;gap:8px">
-      <input type="search" name="q" value="{{ rech }}" placeholder="Désignation ou référence…" maxlength="60" style="width:230px">
+    <form method="GET" class="recherche">
+      <input type="search" name="q" value="{{ rech }}" placeholder="Désignation ou référence…" maxlength="60">
       <button type="submit" class="btn btn-secondary">Chercher</button>
     </form>
     {% if not lecture_seule %}<a href="{{ BASE }}/articles/new" class="btn btn-primary">{{ ico('plus') }} Nouvel article</a>{% endif %}

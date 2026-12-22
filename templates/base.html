@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Accueil{% endblock %} — {{ APP_NAME }}</title>
   <link rel="icon" type="image/png" href="{{ BASE }}/static/favicon.png">
-  <link rel="apple-touch-icon" href="{{ BASE }}/static/icone-192.png">
+  <link rel="apple-touch-icon" href="{{ BASE }}/static/icone-apple.png">
+  <meta name="apple-mobile-web-app-title" content="{{ APP_NAME }}">
+  {# Téléphone : couleur de la barre du navigateur, et ajout à l'écran d'accueil comme une application #}
+  <meta name="theme-color" content="#3A4030">
+  <link rel="manifest" href="{{ BASE }}/static/manifest.json">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -82,6 +86,7 @@
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; margin-bottom: 16px; }
     .card-header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .card-header h2 { font-family: var(--sans); font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+    .card-header h2.alerte { color: var(--bad); }         /* titre d'une zone dangereuse (suppression) */
     .card-body { padding: 20px; }
 
     /* ── Boutons ── */
@@ -102,8 +107,10 @@
     .btn:disabled { opacity: .55; cursor: not-allowed; }  /* action indisponible : visiblement grisée */
 
     /* ── Formulaires ── */
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .form-group { display: flex; flex-direction: column; gap: 5px; }
+    /* minmax(0, …) : une liste déroulante au texte long (nom de client) ne peut plus élargir sa colonne au-delà de la carte */
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .form-grid.trois { grid-template-columns: repeat(3, minmax(0, 1fr)); }      /* trois champs par ligne (Paramètres, Mon compte) */
+    .form-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
     .form-group.full { grid-column: 1/-1; }
     label { font-size: 12px; font-weight: 600; color: var(--ink-2); }
     input, select, textarea { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-family: inherit; font-size: 13px;
@@ -153,22 +160,103 @@
     details.pop > .boite { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; background: #fff; border: 1px solid var(--line);
                            border-radius: 12px; box-shadow: 0 14px 36px rgba(58,64,48,.2); padding: 16px; width: 360px; max-width: 90vw; text-align: left; }
 
-    /* ── Petit écran : la barre latérale passe en haut ── */
-    @media (max-width: 860px) {
-      .app { grid-template-columns: 1fr; }
-      .side { position: static; height: auto; padding: 12px; }
-      .brand { padding-bottom: 8px; }
-      .side nav, .side .bottom { flex-direction: row; flex-wrap: wrap; }
-      .side .grp, .profil, .side .bottom::before { display: none; }
-      .side .bottom { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.1); }
+    /* ── Téléphone et tablette : barre en haut, menu dans un volet coulissant ──
+       « screen » : ces règles ne touchent jamais l'impression (une feuille A4 fait moins de 860 px de large). */
+    .barre, .voile, .fermer-menu { display: none; }
+    @media screen and (max-width: 860px) {
+      .app { display: block; }
+      .barre { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 80; height: 54px; padding: 0 10px;
+               background: var(--olive); color: #F6F1E4; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
+      .barre .burger, .barre .plus, .fermer-menu { width: 42px; height: 42px; place-items: center; border: 0; border-radius: 10px;
+               background: none; color: inherit; cursor: pointer; flex: none; }
+      .barre .burger, .barre .plus { display: grid; }
+      .barre .burger .ic, .fermer-menu .ic { width: 24px; height: 24px; }
+      .barre .burger:active, .barre .plus:active, .fermer-menu:active { background: rgba(255,255,255,.14); }
+      .barre .marque { display: flex; align-items: center; gap: 9px; min-width: 0; color: inherit; text-decoration: none; }
+      .barre .marque img { height: 30px; width: auto; display: block; }
+      .barre .marque b { font-family: var(--serif); font-weight: 500; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .barre .plus { margin-left: auto; background: var(--gold); color: #fff; width: 38px; height: 38px; }
+      .barre .plus .ic { width: 20px; height: 20px; }
+
+      .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: 100; width: min(300px, 86vw); height: 100%; padding: 14px 12px 18px;
+              transform: translateX(-104%); box-shadow: 0 0 40px rgba(0,0,0,.4); overscroll-behavior: contain;
+              /* fermé, le menu est aussi retiré du clavier et des lecteurs d'écran (visibility), une fois le glissement fini */
+              visibility: hidden; transition: transform .22s ease, visibility 0s linear .22s; }
+      .menu-ouvert .side { transform: none; visibility: visible; transition: transform .22s ease; }
+      .voile { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(30,32,25,.55); opacity: 0; pointer-events: none; transition: opacity .22s; }
+      .menu-ouvert .voile { opacity: 1; pointer-events: auto; }
+      body.menu-ouvert { overflow: hidden; }
+      .fermer-menu { display: grid; position: absolute; top: 10px; right: 8px; color: #E9E4D6; }
+      .brand { padding-right: 46px; }
+      .nav-link { padding: 10px 12px; font-size: 14.5px; }
+      .nav-link .ic { width: 19px; height: 19px; }
+
       .content { padding: 16px; } .flash-zone { padding: 0 16px; }
-      .form-grid { grid-template-columns: 1fr; }
+      .form-grid, .form-grid.trois { grid-template-columns: minmax(0, 1fr); }
+      .m-non { display: none !important; }      /* colonnes secondaires (data-mobile="non") : masquées sur tablette comme sur téléphone */
+      /* Fenêtres d'action (envoyer, mot de passe…) : en bas de l'écran, centrées, le reste de la page assombri */
+      details.pop > .boite, details.pw[open] > form {
+        position: fixed !important; left: 50% !important; right: auto !important; top: auto !important; bottom: 10px !important;
+        transform: translateX(-50%); width: min(480px, calc(100vw - 20px)) !important; max-width: none; max-height: 82vh;
+        overflow-y: auto; z-index: 120;
+        box-shadow: 0 0 0 100vmax rgba(30,32,25,.45), 0 14px 36px rgba(58,64,48,.3) !important; }
+    }
+
+    /* ── Téléphone : textes, boutons et champs plus grands ; tableaux larges en fiches ── */
+    @media screen and (max-width: 700px) {
+      body { font-size: 14.5px; }
+      .content { padding: 14px 12px 32px; } .flash-zone { padding: 0 12px; }
+      .card { border-radius: 12px; margin-bottom: 12px; }
+      .card-header { padding: 12px 14px; } .card-body { padding: 16px 14px; }
+      .entete-page { margin-bottom: 12px; }
+      .entete-page h2, .content h2[style] { font-size: 20px !important; }
+      /* 16 px au moins : l'iPhone n'agrandit pas l'écran quand on touche un champ */
+      input, select, textarea { font-size: 16px; padding: 10px 12px; max-width: 100%; }
+      .btn { padding: 10px 15px; font-size: 14px; }
+      .btn .ic { width: 17px; height: 17px; }
+      .btn-sm { padding: 8px 12px; font-size: 13px; }
+      .btn-sm .ic { width: 16px; height: 16px; }
+      .btn-sm[aria-label] { padding: 9px 10px; }
+      .periode { padding: 12px 14px; }
+      .periode > div { flex: 1 1 140px; }
+      .periode input, .periode select { width: 100%; }
+      /* Les douze mois sur une seule ligne, que l'on fait glisser du doigt */
+      .mois-liens { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; -webkit-overflow-scrolling: touch; }
+      .mois-liens .btn { flex: none; }
+
+      /* Tableau large → une fiche par ligne : le libellé de la colonne au-dessus de chaque valeur */
+      table { font-size: 13.5px; }
+      table.t-cartes, table.t-cartes tbody, table.t-cartes tfoot { display: block; }
+      table.t-cartes { min-width: 0 !important; }
+      table.t-cartes thead { display: none; }
+      table.t-cartes tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 14px; padding: 13px 14px;
+                          border-bottom: 1px solid var(--line); }
+      table.t-cartes tbody tr:last-child { border-bottom: 0; }
+      table.t-cartes td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; white-space: normal; background: none !important; }
+      table.t-cartes td.num, table.t-cartes td[data-label] { text-align: left !important; }
+      table.t-cartes td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 10px; font-weight: 700;
+                          letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); white-space: normal; }
+      /* Sur toute la largeur : le titre de la fiche (1re colonne) et les cellules sans libellé (boutons) */
+      table.t-cartes td:first-child, table.t-cartes td[colspan], table.t-cartes td:not([data-label]),
+      table.t-cartes td:has(> form) { grid-column: 1 / -1; }
+      table.t-cartes td:first-child { font-size: 15px; font-weight: 600; }
+      table.t-cartes td:first-child strong { white-space: normal; }      /* un nom long passe à la ligne au lieu d'élargir la fiche */
+      table.t-cartes td:not([data-label]):not(:first-child) { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+      table.t-cartes td:empty, table.t-cartes tfoot td[colspan]:not(:first-child) { display: none; }
+      table.t-cartes tfoot tr { background: var(--card-2); border-bottom: 0; border-top: 1px solid var(--line); }
+      table.t-cartes td input, table.t-cartes td select { width: 100%; font-size: 16px; padding: 9px 10px; }
+      table.t-cartes td.empty { display: block; }
     }
     @media print {
-      .side, .flash-zone, .no-print { display: none !important; }
+      .side, .barre, .voile, .flash-zone, .no-print { display: none !important; }
       .app { display: block; } body { background: #fff; }
       .card { box-shadow: none; break-inside: avoid; }
       .print-seul { display: block; }
+    }
+    /* Feuille en hauteur : marges et formulaires comme avant l'arrivée de l'affichage téléphone */
+    @media print and (max-width: 860px) {
+      .content { padding: 16px; }
+      .form-grid, .form-grid.trois { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
   {% block extra_style %}{% endblock %}
@@ -189,9 +277,21 @@
   </div>
 {%- endmacro %}
 <div class="app">
+  {# Téléphone : barre du haut avec le bouton du menu ; le menu lui-même coulisse depuis la gauche #}
+  <header class="barre">
+    <button type="button" class="burger" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="menu">{{ ico('menu') }}</button>
+    <a class="marque" href="{{ BASE }}{{ '/plateforme' if pf_user else '/' }}">
+      <img src="{{ BASE }}/static/logo-clair.png" alt="" width="22" height="30"><b>{{ APP_NAME }}</b>
+    </a>
+    {% if current_user and not lecture_seule and not user.doit_changer %}
+    <a class="plus" href="{{ BASE }}/documents/new?type=facture" aria-label="Nouvelle facture" title="Nouvelle facture">{{ ico('plus') }}</a>
+    {% endif %}
+  </header>
+  <div class="voile"></div>
   {% if pf_user %}
   {# Console de la plateforme : gestion des sociétés, sans accès à leurs factures #}
-  <aside class="side">
+  <aside class="side" id="menu">
+    <button type="button" class="fermer-menu" aria-label="Fermer le menu">{{ ico('fermer') }}</button>
     <a class="brand" href="{{ BASE }}/plateforme">
       <img class="logo" src="{{ BASE }}/static/logo-clair.png" alt="" width="29" height="40">
       <span><b>{{ APP_NAME }}</b><small>Plateforme</small></span>
@@ -210,7 +310,8 @@
     </div>
   </aside>
   {% else %}
-  <aside class="side">
+  <aside class="side" id="menu">
+    <button type="button" class="fermer-menu" aria-label="Fermer le menu">{{ ico('fermer') }}</button>
     <a class="brand" href="{{ BASE }}/">
       <img class="logo" src="{{ BASE }}/static/logo-clair.png" alt="" width="29" height="40">
       <span><b>{{ APP_NAME }}</b><small>Achats · Ventes · TVA</small></span>
@@ -271,6 +372,69 @@
   // Page ressortie de la mémoire du navigateur par les flèches « retour » ou « avance » : on la redemande
   // au serveur. Après une déconnexion, l'ancien écran ne réapparaît donc jamais.
   window.addEventListener('pageshow', function (e) { if (e.persisted) { window.location.reload(); } });
+
+  (function () {
+    // ── Téléphone : ouverture et fermeture du volet de menu ──
+    var bouton = document.querySelector('.burger');
+    function menu(ouvert) {
+      document.body.classList.toggle('menu-ouvert', ouvert);
+      if (bouton) { bouton.setAttribute('aria-expanded', ouvert ? 'true' : 'false'); }
+    }
+    if (bouton) { bouton.addEventListener('click', function () { menu(!document.body.classList.contains('menu-ouvert')); }); }
+    document.querySelectorAll('.voile, .fermer-menu').forEach(function (e) { e.addEventListener('click', function () { menu(false); }); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { menu(false); } });
+
+    // ── Fenêtres d'action (envoyer, mot de passe…) : un appui en dehors les referme ──
+    document.addEventListener('click', function (e) {
+      document.querySelectorAll('details.pop[open], details.pw[open]').forEach(function (d) {
+        if (!d.contains(e.target)) { d.removeAttribute('open'); }
+      });
+    });
+
+    // ── Téléphone : dans la ligne des mois, le mois affiché est amené au milieu de l'écran ──
+    document.querySelectorAll('.mois-liens, .mois').forEach(function (ligne) {
+      var actif = ligne.querySelector('.btn-primary');
+      if (actif && ligne.scrollWidth > ligne.clientWidth) {
+        ligne.scrollLeft = actif.offsetLeft - ligne.offsetLeft - (ligne.clientWidth - actif.offsetWidth) / 2;
+      }
+    });
+
+    // ── Téléphone : un tableau large (5 colonnes ou plus) s'affiche en fiches, une par ligne ──
+    // Chaque cellule reçoit le titre de sa colonne (data-label), que la feuille de style affiche au-dessus
+    // de la valeur. Sur un th : data-mobile="non" masque la colonne sur téléphone et sur tablette.
+    // Sur un tableau : data-cartes="non" le laisse en tableau, data-cartes="oui" force les fiches.
+    function etiqueter(table, titres, masques) {
+      table.querySelectorAll('tbody tr, tfoot tr').forEach(function (ligne) {
+        var col = 0;
+        Array.prototype.forEach.call(ligne.cells, function (cellule) {
+          if (cellule.colSpan === 1) {
+            if (col > 0 && titres[col]) { cellule.setAttribute('data-label', titres[col]); }
+            if (masques[col]) { cellule.classList.add('m-non'); }
+          }
+          col += cellule.colSpan;
+        });
+      });
+    }
+    document.querySelectorAll('.content table').forEach(function (table) {
+      var entetes = table.tHead && table.tHead.rows.length ? table.tHead.rows[0].cells : [];
+      var choix = table.getAttribute('data-cartes');
+      if (choix === 'non' || (choix !== 'oui' && entetes.length < 5)) { return; }
+      var titres = [], masques = [];
+      Array.prototype.forEach.call(entetes, function (th) {
+        var masque = th.getAttribute('data-mobile') === 'non';
+        if (masque) { th.classList.add('m-non'); }
+        for (var i = 0; i < th.colSpan; i++) {
+          titres.push(th.textContent.trim());
+          masques.push(masque);
+        }
+      });
+      table.classList.add('t-cartes');
+      etiqueter(table, titres, masques);
+      if (window.MutationObserver && table.tBodies.length) {      // lignes ajoutées ensuite (saisie d'un document)
+        new MutationObserver(function () { etiqueter(table, titres, masques); }).observe(table.tBodies[0], { childList: true });
+      }
+    });
+  })();
 </script>
 {% block extra_script %}{% endblock %}
 </body>

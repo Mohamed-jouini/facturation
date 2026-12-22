@@ -250,9 +250,11 @@ check('français seulement : page de connexion', not ARABE.search(page_connexion
 # ── Icônes : pictogrammes au trait partout, plus aucun emoji ──
 check('icônes : aucun emoji dans les écrans', avec_emoji == [] and not EMOJI.search(page_connexion), avec_emoji)
 check('icônes : chaque écran affiche des pictogrammes SVG', sans_icone == [], sans_icone)
-menu = c.get('/').text
-menu = menu[menu.index('<aside'):menu.index('</aside>')]
-check('icônes : chaque ligne du menu a la sienne (21 liens, 21 icônes)', menu.count('class="nav-link') == 21 and menu.count('<svg class="ic"') == 21,
+accueil = c.get('/').text
+menu = accueil[accueil.index('<aside'):accueil.index('</aside>')]
+# 21 lignes de menu, chacune avec son icône, plus la croix qui referme le menu sur téléphone
+check('icônes : chaque ligne du menu a la sienne (21 liens, 21 icônes)',
+      menu.count('class="nav-link') == 21 and menu.count('<svg class="ic"') == 22 and menu.count('class="fermer-menu"') == 1,
       (menu.count('class="nav-link'), menu.count('<svg class="ic"')))
 check('icônes : la page affichée est signalée dans le menu', menu.count('aria-current="page"') == 1 and 'nav-link active" aria-current="page"' in menu)
 check('icônes : chaque type de document et de tiers a une icône connue',
@@ -267,6 +269,31 @@ check('logo : servi sans connexion (la page de connexion en a besoin)', r.status
 check('logo : affiché sur la page de connexion, avec l\'icône de l\'onglet', '/static/logo-fonce.png' in page_connexion and 'rel="icon"' in page_connexion and '/static/favicon.png' in page_connexion)
 check('logo : affiché dans le menu, avec l\'icône de l\'onglet', '/static/logo-clair.png' in menu and '/static/favicon.png' in c.get('/').text)
 check('logo : un fichier inexistant ou hors du dossier ne sort pas', anonyme.get('/static/absent.png').status_code == 404 and anonyme.get('/static/../app.py').status_code in (302, 404))
+
+# ── Téléphone ──
+barre = accueil[accueil.index('<header class="barre">'):accueil.index('</header>')]
+check('téléphone : barre du haut avec le bouton du menu, relié au menu',
+      'class="burger" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="menu"' in barre
+      and accueil.count('<aside class="side" id="menu">') == 1 and '<div class="voile"></div>' in accueil)
+check('téléphone : raccourci « nouvelle facture » dans la barre', 'class="plus" href="/documents/new?type=facture" aria-label="Nouvelle facture"' in barre)
+check("téléphone : écran annoncé au navigateur, fiche d'application et icône sur chaque page",
+      all(m in page for page in (accueil, page_connexion)
+          for m in ('name="viewport" content="width=device-width, initial-scale=1.0"', 'rel="manifest" href="/static/manifest.json"',
+                    'name="theme-color" content="#3A4030"', 'rel="apple-touch-icon" href="/static/icone-apple.png"')))
+r = anonyme.get('/static/manifest.json')
+fiche = r.get_json(force=True, silent=True) or {}
+check("téléphone : fiche d'application servie sans connexion", r.status_code == 200 and 'json' in r.mimetype and fiche.get('name') == A.APP_NAME, (r.status_code, r.mimetype))
+# Les adresses de la fiche sont relatives à son propre emplacement (/static/manifest.json)
+from urllib.parse import urljoin
+check("téléphone : la fiche ouvre l'accueil du logiciel", urljoin('/static/manifest.json', fiche.get('start_url', 'x')) == '/' and urljoin('/static/manifest.json', fiche.get('scope', 'x')) == '/')
+images = [anonyme.get(urljoin('/static/manifest.json', i['src'])) for i in fiche.get('icons', [])] + [anonyme.get('/static/icone-apple.png')]
+check("téléphone : icônes d'écran d'accueil servies sans connexion", len(images) == 4 and all(i.status_code == 200 and i.mimetype == 'image/png' for i in images),
+      [(i.status_code, i.mimetype) for i in images])
+check('téléphone : liste des factures — colonnes secondaires masquées, filtres repliables',
+      t.count('<th class="num" data-mobile="non">') == 2 and 'class="btn btn-secondary bascule-filtres"' in t and 'id="filtres"' in t,
+      t.count('<th class="num" data-mobile="non">'))
+check('téléphone : liste des comptes affichée en fiches', '<table data-cartes="oui">' in c.get('/utilisateurs').text)
+check('téléphone : le script qui met les tableaux en fiches est sur chaque écran', "table.classList.add('t-cartes')" in accueil and "table.classList.add('t-cartes')" in t)
 
 # ── Montants en lettres ──
 cas = {0: 'Zéro dinar', 1: 'Un dinar', 70: 'Soixante-dix dinars', 71: 'Soixante-et-onze dinars',

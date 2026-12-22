@@ -24,6 +24,7 @@ SUITES = [
     ('test_espaces.py', 'plusieurs sociétés : console, séparation des données, restauration'),
     ('test_migration.py', "reprise de l'ancienne base SQLite"),
     ('test_fonctions.py', 'retenues, règlements, exports, bons, pièces, e-mails'),
+    ('test_ecran.py', 'affichage téléphone, tablette et ordinateur dans un vrai navigateur'),
 ]
 
 

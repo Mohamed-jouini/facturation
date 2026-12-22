@@ -7,8 +7,6 @@
   .sec h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:12px; }
   .aide { font-size:11px; color:var(--ink-2); }
   .note { background:var(--gold-soft); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px; }
-  .trois { grid-template-columns:repeat(3, 1fr); }
-  @media(max-width:860px){ .trois { grid-template-columns:1fr; } }
 </style>
 {% endblock %}
 {% block content %}
@@ -61,8 +59,8 @@
           {% endif %}
           <div style="flex:1;min-width:240px">
             <label>Importer un fichier</label>
-            <div style="display:flex;gap:8px;margin-top:6px">
-              <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1">
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+              <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1 1 170px;min-width:0">
               <button type="button" onclick="uploadLogo()" class="btn btn-secondary">Importer</button>
             </div>
             <label style="margin-top:10px;display:block">Ou adresse https</label>

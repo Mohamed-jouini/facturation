@@ -98,6 +98,9 @@ lec, r = client('lina', 'Motdepasse-1'); check('connexion lecture seule', r.stat
 for u in ('/', '/documents?type=facture', '/documents/1', '/documents/1/pdf', '/clients', '/tva', '/compte'):
     check(f'lecture : consulte {u}', lec.get(u).status_code == 200)
 check('lecture : mention dans le menu', 'lecture seule' in lec.get('/').text)
+# Téléphone : le raccourci « nouvelle facture » de la barre du haut n'est proposé qu'à qui peut en créer
+check('lecture : pas de raccourci « nouvelle facture », mais le bouton du menu',
+      'class="plus"' not in lec.get('/').text and 'class="burger"' in lec.get('/').text and 'class="plus"' in usr.get('/').text)
 post(lec, '/documents/new', {'type': 'facture', 'client_id': '1', 'exercice': '2026', 'desc_0': 'Y', 'qte_0': '1', 'pu_0': '1', 'tva_0': '19'})
 post(lec, '/documents/1/delete'); post(lec, '/documents/1/annuler', {'annuler': '1'}); post(lec, '/documents/1/reglements', {'montant': '5', 'mode': 'especes'}); post(lec, '/clients/new', {'raison_sociale': 'Z'})
 r = post(lec, '/clients/1/delete')

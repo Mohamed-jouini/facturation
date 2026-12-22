@@ -7,15 +7,16 @@
 {% block title %}{{ dt.label }} {{ doc.numero }}{% endblock %}
 {% block extra_style %}
 <style>
-  .info-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-  .info-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:14px 18px; }
+  .info-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; }
+  .info-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:14px 18px; min-width:0; overflow-wrap:anywhere; }
   .info-box h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:8px; }
   .info-box small { display:block; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-3); margin-bottom:4px; }
   .info-line { display:flex; gap:8px; margin-bottom:4px; font-size:13px; }
-  .info-label { font-weight:600; color:var(--ink-2); min-width:90px; }
+  .info-label { font-weight:600; color:var(--ink-2); min-width:90px; flex:none; }
   .bottom { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:16px; align-items:flex-start; }
   .total-box { background:var(--card-2); border:1px solid var(--line); border-radius:10px; padding:12px 18px; min-width:300px; font-variant-numeric:tabular-nums; }
   .total-row { display:flex; justify-content:space-between; gap:20px; padding:5px 0; font-size:13px; border-bottom:1px solid var(--line); }
+  .total-row > span:last-child { white-space:nowrap; text-align:right; }
   .total-row.net { border-bottom:0; font-weight:700; font-size:15px; padding-top:8px; }
   .total-row.info { color:var(--ink-2); font-size:12.5px; }
   .total-row.fort { font-weight:700; border-bottom:0; }
@@ -29,7 +30,11 @@
   .boite form { display:flex; flex-direction:column; gap:8px; }
   .boite label { font-size:11px; }
   @media(max-width:1100px){ .deux { grid-template-columns:1fr; } .reg-form { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-  @media(max-width:700px){ .info-grid { grid-template-columns:1fr; } }
+  .detail-tva { min-width:280px; }
+  @media screen and (max-width:700px){
+    .info-grid { grid-template-columns:minmax(0,1fr); gap:12px; } .info-box { padding:12px 14px; } .info-label { min-width:72px; }
+    .total-box, .detail-tva { min-width:0; flex:1 1 100%; }
+  }
 </style>
 {% endblock %}
 
@@ -187,7 +192,7 @@
     </div>
 
     <div class="bottom">
-      <div style="min-width:280px">
+      <div class="detail-tva">
         {% if totaux.par_taux %}
         <table>
           <thead><tr><th>Taux TVA</th><th class="num">Base HT</th><th class="num">Montant TVA</th></tr></thead>

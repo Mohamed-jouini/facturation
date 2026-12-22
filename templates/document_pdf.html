@@ -23,6 +23,8 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
+{#- Téléphone : la feuille A4 (794 px) est montrée en entier, réduite à la largeur de l'écran ; sans effet à l'impression -#}
+<meta name="viewport" content="width=840">
 {% if pour_pdf|default(false) %}<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'">{% endif %}
 <title>{{ L.titre }} {{ doc.numero }}</title>
 <style>
@@ -44,6 +46,11 @@
 
   .btn-print { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 100; background: var(--noir); color: var(--or-clair);
                border: 1px solid var(--or); padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px var(--sans); }
+  /* Téléphone : la page étant réduite, le bouton devient une grande barre au-dessus de la feuille (jamais imprimée) */
+  @media screen and (max-device-width: 600px) {
+    .btn-print { position: static; display: block; width: 210mm; margin: 10mm auto 0; padding: 26px; border-radius: 14px; font-size: 30px; }
+    .page { margin-top: 6mm; }
+  }
 
   /* ── En-tête : noir, vague dorée ── */
   .tete { position: relative; height: 50mm; flex: none; }

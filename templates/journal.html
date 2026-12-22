@@ -10,10 +10,10 @@
 </style>
 {% endblock %}
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
-  <h2 style="font-size:18px">Journal de sécurité{% if plateforme %} de la plateforme{% endif %}</h2>
-  <form method="GET" action="{{ lien }}" style="display:flex;gap:8px">
-    <input type="search" name="q" value="{{ filtre }}" placeholder="Utilisateur, action, adresse IP…" maxlength="60" style="width:260px">
+<div class="entete-page">
+  <h2>Journal de sécurité{% if plateforme %} de la plateforme{% endif %}</h2>
+  <form method="GET" action="{{ lien }}" style="display:flex;gap:8px;flex:1 1 260px;max-width:520px">
+    <input type="search" name="q" value="{{ filtre }}" placeholder="Utilisateur, action, adresse IP…" maxlength="60" style="flex:1;min-width:0">
     <button type="submit" class="btn btn-primary">Filtrer</button>
     {% if filtre %}<a href="{{ lien }}" class="btn btn-secondary">Tout afficher</a>{% endif %}
   </form>

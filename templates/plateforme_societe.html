@@ -15,7 +15,7 @@
     border-radius:12px; box-shadow:0 14px 36px rgba(72,64,54,.18); padding:14px; display:flex; flex-direction:column; gap:8px; width:260px; }
   .inactif td { opacity:.55; } .inactif td.actions { opacity:1; }
   .aide { font-size:12px; color:var(--ink-2); line-height:1.8; margin-top:12px; }
-  @media (max-width: 860px) { .chiffres { grid-template-columns:1fr 1fr; } }
+  @media screen and (max-width: 860px) { .chiffres { grid-template-columns:1fr 1fr; } }
 </style>
 {% endblock %}
 
@@ -141,7 +141,7 @@
 {% endif %}
 
 <div class="card" style="max-width:860px;border-color:#E6C3B8">
-  <div class="card-header"><h2 style="color:var(--bad)">Supprimer définitivement cette société</h2></div>
+  <div class="card-header"><h2 class="alerte">Supprimer définitivement cette société</h2></div>
   <div class="card-body">
     {% if esp.actif %}
     <p class="muted">Pour supprimer une société, suspendez-la d'abord. La suspension est réversible ; la suppression ne l'est pas.</p>

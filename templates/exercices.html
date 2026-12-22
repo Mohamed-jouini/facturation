@@ -11,16 +11,26 @@
   .ex-dates  { font-size:12px; color:var(--text-2); margin-top:4px; }
   .ex-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .badge-actif { background:#E3ECD9; color:#3F5731; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; margin-left:6px; white-space:nowrap; }
-  .modal-overlay { display:none; position:fixed; inset:0; background:rgba(43,42,36,.45); z-index:1000; align-items:center; justify-content:center; padding:16px; }
+  /* La fenêtre est centrée par « margin:auto » : si elle est plus haute que l'écran (téléphone), elle part du haut
+     et le fond défile, au lieu d'être coupée en haut et en bas. */
+  .modal-overlay { display:none; position:fixed; inset:0; background:rgba(43,42,36,.45); z-index:1000; padding:16px; overflow-y:auto; overscroll-behavior:contain; }
   .modal-overlay.open { display:flex; }
-  .modal { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:26px 28px; max-width:580px; width:100%; box-shadow:0 18px 48px rgba(43,42,36,.28); }
+  .modal { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:26px 28px; max-width:580px; width:100%; margin:auto; box-shadow:0 18px 48px rgba(43,42,36,.28); }
   .modal h3 { font-size:19px; color:var(--ink); margin-bottom:20px; }
+  @media screen and (max-width:700px) {
+    .modal-overlay { padding:10px; }
+    .modal { padding:18px 16px; }
+    .modal h3 { margin-bottom:14px; }
+    .modal .form-grid { gap:12px; }
+    .ex-card-body { padding:14px; gap:10px; }
+    .ex-actions { width:100%; justify-content:flex-end; }
+  }
 </style>
 {% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-  <h2 style="font-size:18px;color:var(--blue-3)">{{ ico('exercices') }} Exercices Comptables</h2>
+<div class="entete-page">
+  <h2>{{ ico('exercices') }} Exercices Comptables</h2>
   <button onclick="document.getElementById('modalNew').classList.add('open')" class="btn btn-primary">{{ ico('plus') }} Nouvel Exercice</button>
 </div>
 

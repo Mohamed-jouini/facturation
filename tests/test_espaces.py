@@ -116,6 +116,10 @@ for code in ('alpha', 'beta'):
           and b.one("SELECT raison_sociale r FROM societe", code=code)['r'] in ('Alpha SARL', 'Beta & Fils'), n)
 t = pf.get('/plateforme').text
 check('liste des sociétés', 'Alpha SARL' in t and 'Beta &amp; Fils' in t and t.count('badge-paye">active') == 2)
+# Téléphone : la console a la même barre du haut (menu coulissant), sans raccourci vers les factures
+check('console sur téléphone : barre du haut et menu coulissant, sans raccourci « nouvelle facture »',
+      '<header class="barre">' in t and 'class="burger"' in t and '<aside class="side" id="menu">' in t
+      and 'class="fermer-menu"' in t and 'class="plus"' not in t and 'href="/plateforme"' in t[t.index('<header class="barre">'):t.index('</header>')])
 
 # ═══ 3. CONNEXION : UN CODE SOCIÉTÉ, UN ESPACE ═══
 a, bt = A.app.test_client(), A.app.test_client()

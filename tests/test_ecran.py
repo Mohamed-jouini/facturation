@@ -1,0 +1,337 @@
+"""Affichage sur téléphone, tablette et ordinateur, mesuré dans un vrai navigateur.
+
+Les écrans de l'application sont placés dans des cadres de 320, 380, 768 et 1280 px de large, à l'intérieur
+d'une seule page ouverte par Chrome, Edge ou Chromium sans interface (le navigateur qui fabrique déjà les PDF).
+Dans chaque cadre, un petit script relève ce qui dépasse de l'écran ou de sa carte, la taille des champs,
+l'état du menu et la forme des tableaux. Le menu coulissant, les fenêtres d'action et l'ajout d'une ligne de
+facture sont essayés pour de vrai, animation comprise.
+
+Pourquoi des cadres : sous Windows, le navigateur sans interface refuse une fenêtre de moins de 500 px.
+Un cadre de 380 px donne à la page exactement l'écran d'un téléphone (les règles @media s'y appliquent).
+"""
+import html
+import http.server
+import json
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import date, timedelta
+
+from outils import Banc, doc_id, post
+
+b = Banc()
+A, check = b.A, b.check
+import pdf  # noqa: E402
+
+J = date.today()
+AN = str(J.year)
+jour = lambda n: (J + timedelta(days=n)).isoformat()   # noqa: E731
+
+# ═══ Une société avec des données réalistes, aux libellés volontairement longs ═══
+c = b.admin()
+post(c, '/parametres', {'raison_sociale': 'Société Tunisienne de Distribution et de Services Informatiques', 'matricule_fiscal': '1234567A/A/M/000',
+                        'adresse': '12 rue du Lac Léman, immeuble Les Jasmins, Les Berges du Lac 2, 1053 Tunis', 'tel': '+216 71 000 000',
+                        'email': 'comptabilite@exemple-distribution.tn', 'rib': 'Banque Exemple — 08 000 0001234567890 12',
+                        'mention_legale': 'Paiement à 30 jours. Pénalités de retard selon la réglementation en vigueur.',
+                        'timbre': '1.000', 'tva_rates': '0,7,13,19', 'exercice_courant': AN, 'rs_rates': '0.5,1,1.5,3', 'delai_paiement': '30'})
+post(c, '/exercices/new', {'annee': AN, 'libelle': f'Exercice comptable {AN}', 'actif': 'on'})
+post(c, '/clients/new', {'raison_sociale': "Ministère de l'Équipement, de l'Habitat et de l'Aménagement du Territoire", 'matricule_fiscal': '7654321B/A/M/000',
+                         'adresse': 'Avenue Habib Chatti, Cité Jardins, 1002 Tunis Belvédère', 'email': 'direction.achats@exemple-ministere.tn',
+                         'tel': '+216 71 111 222', 'rs_taux': '1.5'})
+post(c, '/clients/new', {'raison_sociale': 'Clinique El Amen', 'email': 'compta@exemple.tn'})
+post(c, '/fournisseurs/new', {'raison_sociale': 'Fournisseur Beta Électronique et Câblage', 'matricule_fiscal': '1112223C/A/M/000', 'rs_taux': '1',
+                              'adresse': 'Zone industrielle Poudrière 2, 3000 Sfax'})
+post(c, '/articles/new', {'designation': 'Switch manageable 24 ports Gigabit avec alimentation redondante', 'reference': 'SW24-POE-REDONDANT',
+                          'prix_vente': '620', 'prix_achat': '480,500', 'tva': '19', 'unite': 'pièce', 'actif': 'on'})
+post(c, '/articles/new', {'designation': 'Formation (la journée)', 'prix_vente': '250', 'prix_achat': '0', 'tva': '7', 'actif': 'on'})
+T = {r['raison_sociale'][:8]: r['id'] for r in b.rows("SELECT id, raison_sociale FROM tiers")}
+MINISTERE, CLINIQUE, BETA = T['Ministèr'], T['Clinique'], T['Fourniss']
+
+
+def creer(type_, tiers, quand, lignes, **extra):
+    data = {'type': type_, 'client_id': tiers, 'exercice': AN, 'date_doc': quand}
+    for i, (d, qte, pu, tva) in enumerate(lignes):
+        data.update({f'desc_{i}': d, f'qte_{i}': str(qte), f'pu_{i}': str(pu), f'tva_{i}': str(tva)})
+    data.update(extra)
+    return doc_id(post(c, '/documents/new', data))
+
+
+FA = creer('facture', MINISTERE, jour(-45), [('Switch manageable 24 ports Gigabit avec alimentation redondante, livré et installé sur site', 3, 620, 19),
+                                              ('Installation et configuration', 4, 180, 19), ('Formation (la journée)', 2, 250, 7)],
+           rs_taux='1.5', notes='Commande n° 2026/118 — livraison au magasin central, réception par M. Ben Salah.')
+post(c, f'/documents/{FA}/reglements', {'montant': '1000', 'mode': 'virement', 'reference': 'VIR-2026-000417', 'date_reglement': jour(-10),
+                                        'note': 'Premier acompte reçu par virement bancaire', 'avec_retenue': 'on'})
+creer('facture', CLINIQUE, jour(-3), [('Maintenance annuelle', 1, 1200, 19)])
+creer('devis', CLINIQUE, jour(-1), [('Câblage réseau', 1, 3400, 19)])
+creer('achat', BETA, jour(-20), [('Lot de câbles et connecteurs', 10, 48.5, 19)], numero='FB-2026-00917', rs_taux='1')
+post(c, '/utilisateurs/new', {'username': 'sami.comptable', 'nom': 'Sami Ben Abdallah, comptable', 'role': 'utilisateur',
+                              'password': 'Saisie-Code-22', 'confirmation': 'Saisie-Code-22'})
+pf = b.plateforme()
+anonyme = A.app.test_client()
+check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1)
+
+# ═══ Les écrans à mesurer ═══
+SOCIETE = ['/', '/documents?type=facture', '/documents?type=devis', '/documents?type=achat', f'/documents/{FA}', f'/documents/{FA}/edit',
+           '/documents/new?type=facture', '/documents/new?type=achat', '/clients', '/clients/new', f'/clients/{MINISTERE}/edit',
+           f'/clients/{MINISTERE}/releve', '/fournisseurs', '/articles', '/articles/new', '/echeancier', '/retenues', '/tva', '/exports',
+           '/parametres', '/utilisateurs', '/exercices', '/journal', '/compte']
+CONSOLE = ['/plateforme', '/plateforme/societes/test', '/plateforme/operateurs', '/plateforme/journal', '/plateforme/compte']
+CONNEXION = ['/login', '/plateforme/login']
+pages, illisibles = {}, []
+for client, urls in ((c, SOCIETE), (pf, CONSOLE), (anonyme, CONNEXION)):
+    for u in urls:
+        r = client.get(u)
+        if r.status_code != 200:
+            illisibles.append((u, r.status_code))
+        pages[u] = r.text
+check(f'les {len(pages)} écrans répondent', illisibles == [], illisibles)
+# En plus grand, un échantillon suffit : la mise en page ne dépend plus de l'écran
+GRANDS = ['/', '/documents?type=facture', f'/documents/{FA}', '/documents/new?type=facture', '/clients', '/tva', '/parametres', '/utilisateurs',
+          '/compte', '/plateforme', '/plateforme/societes/test', '/login']
+LARGEURS = {320: list(pages), 380: list(pages), 768: GRANDS, 1280: GRANDS}
+
+# ═══ Scripts de mesure, ajoutés à la fin de chaque page ═══
+RELEVE = r"""
+  function releve() {
+    var d = document, vw = d.documentElement.clientWidth, hors = [], petits = [], glisse = [];
+    d.querySelectorAll('.content *, .barre *, .flash-zone *, .carte *').forEach(function (e) {
+      var r = e.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (e.closest('details:not([open])') && !e.closest('summary')) return;      // contenu d'une fenêtre repliée
+      if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') return;          // tracés d'un dessin
+      // zone à faire glisser de côté : admise seulement pour la ligne des douze mois
+      if (/auto|scroll/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1 && !e.matches('.mois-liens, .mois'))
+        glisse.push(e.tagName.toLowerCase() + '.' + String(e.className).trim().split(/\s+/).join('.') + ' ' + e.scrollWidth + '>' + e.clientWidth);
+      var a = e.parentElement, defile = false, carte = null;
+      while (a && a !== d.body) {
+        var s = getComputedStyle(a);
+        if (/auto|scroll/.test(s.overflowX) && a.scrollWidth > a.clientWidth + 1) defile = true;   // zone qui défile exprès
+        if (!carte && a.classList.contains('card')) carte = a;
+        a = a.parentElement;
+      }
+      var limite = carte ? Math.min(carte.getBoundingClientRect().right, vw) : vw;
+      if (getComputedStyle(e).position === 'fixed') limite = vw;
+      if (!defile && (r.right > limite + 1 || r.left < -1))
+        hors.push(e.tagName.toLowerCase() + '.' + String(e.className).trim().split(/\s+/).join('.') + ' ' + Math.round(r.left) + '>' + Math.round(r.right) + '/' + Math.round(limite));
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && !/^(checkbox|radio|hidden|file)$/.test(e.type) && parseFloat(getComputedStyle(e).fontSize) < 16)
+        petits.push(e.name || e.type);
+    });
+    var side = d.querySelector('.side'), barre = d.querySelector('.barre'), ligne = d.querySelector('table.t-cartes tbody tr');
+    var secondaires = Array.prototype.map.call(d.querySelectorAll('.m-non'), function (e) { return getComputedStyle(e).display; });
+    return { l: innerWidth, page: d.documentElement.scrollWidth, n: hors.length, hors: hors.slice(0, 6), petits: petits.slice(0, 6), glisse: glisse.slice(0, 4),
+             secondaires: secondaires.filter(function (v, i) { return secondaires.indexOf(v) === i; }),
+             fiches: d.querySelectorAll('table.t-cartes').length, ligne: ligne ? getComputedStyle(ligne).display : null,
+             barre: barre ? getComputedStyle(barre).display : null,
+             menu: side ? [getComputedStyle(side).visibility, Math.round(side.getBoundingClientRect().left), getComputedStyle(side).position] : null };
+  }
+  function noter(r) { parent.document.getElementById('mesures').textContent += JSON.stringify([window.frameElement.id, r]) + '\n'; }
+"""
+MESURE = '<script>(function () {' + RELEVE + ' noter(releve()); })();</script>'
+
+# Menu coulissant : deux ouvertures et fermetures, avec le temps de l'animation (0,22 s)
+MENU = '<script>(function () {' + RELEVE + r"""
+  var d = document, bouton = d.querySelector('.burger'), side = d.querySelector('.side'), r = { cycles: [], images: 0 }, n = 0;
+  function pose() { return [getComputedStyle(side).visibility, Math.round(side.getBoundingClientRect().left), bouton.getAttribute('aria-expanded')]; }
+  requestAnimationFrame(function f() { r.images++; requestAnimationFrame(f); });
+  r.avant = pose();          // état de départ, calculé avant le premier appui (sinon la première ouverture n'a rien à animer)
+  (function tour() {
+    bouton.click();
+    var depart = pose();
+    setTimeout(function () {
+      var ouvert = pose();
+      if (n === 0) { d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); } else { d.querySelector('.voile').click(); }
+      setTimeout(function () {
+        r.cycles.push({ depart: depart, ouvert: ouvert, ferme: pose() });
+        if (++n < 2) { tour(); } else { noter(r); }
+      }, 700);
+    }, 700);
+  })();
+})();</script>"""
+
+# Saisie d'une facture : une ligne ajoutée reçoit ses libellés et ne dépasse pas ; la retirer en laisse une
+LIGNE = '<script>(function () {' + RELEVE + r"""
+  var d = document, table = d.querySelector('table.t-cartes'), avant = table.tBodies[0].rows.length;
+  d.querySelector('.btn-add-ligne').click();
+  setTimeout(function () {
+    var lignes = table.tBodies[0].rows, derniere = lignes[lignes.length - 1], r = releve();
+    r.avant = avant; r.apres = lignes.length;
+    r.libelles = Array.prototype.map.call(derniere.cells, function (c) { return c.getAttribute('data-label') || ''; });
+    r.modele = Array.prototype.map.call(lignes[0].cells, function (c) { return c.getAttribute('data-label') || ''; });
+    r.retirer = getComputedStyle(derniere.querySelector('.btn-del-ligne'), '::after').content;
+    derniere.querySelector('.btn-del-ligne').click();
+    r.fin = table.tBodies[0].rows.length;
+    noter(r);
+  }, 200);
+})();</script>"""
+
+# Fenêtres d'action (« Envoyer », mot de passe d'un compte) : en bas de l'écran, entières, refermées par un appui en dehors
+FENETRE = '<script>(function () {' + RELEVE + r"""
+  var d = document, det = d.querySelector('details.pop, details.pw'), r = {};
+  det.querySelector('summary').click();
+  var boite = det.querySelector('.boite') || det.querySelector('form'), z = boite.getBoundingClientRect();
+  r.ouverte = det.open; r.position = getComputedStyle(boite).position;
+  r.zone = [Math.round(z.left), Math.round(z.right), Math.round(z.top), Math.round(z.bottom)]; r.ecran = [innerWidth, innerHeight];
+  r.hors = releve().n;
+  boite.click(); r.resteOuverte = det.open;                 // un appui dans la fenêtre ne la referme pas
+  d.querySelector('.content').click(); r.refermee = !det.open;
+  noter(r);
+})();</script>"""
+
+# Fenêtre « Nouvel exercice » : plus haute que l'écran d'un téléphone, elle doit défiler et non être coupée
+MODALE = '<script>(function () {' + RELEVE + r"""
+  var d = document, fond = d.getElementById('modalNew'), r = {};
+  fond.classList.add('open');
+  var m = fond.querySelector('.modal').getBoundingClientRect();
+  r.haut = Math.round(m.top); r.bas = Math.round(m.bottom); r.ecran = innerHeight; r.defile = getComputedStyle(fond).overflowY;
+  r.contenu = fond.scrollHeight; r.gauche = Math.round(m.left); r.droite = Math.round(m.right); r.largeur = innerWidth;
+  fond.scrollTop = fond.scrollHeight;
+  r.basApresDefilement = Math.round(fond.querySelector('.modal').getBoundingClientRect().bottom);
+  noter(r);
+})();</script>"""
+
+ESSAIS = {'menu': ('/', MENU), 'ligne': ('/documents/new?type=facture', LIGNE), 'envoyer': (f'/documents/{FA}', FENETRE),
+          'mot de passe': ('/utilisateurs', FENETRE), 'modale': ('/exercices', MODALE)}
+
+
+# ═══ Une seule page, ouverte une seule fois par le navigateur ═══
+class Lente(http.server.BaseHTTPRequestHandler):
+    """Sert une image après quelques secondes : tant qu'elle n'est pas arrivée, le navigateur attend avant de
+    rendre la page, ce qui laisse aux essais animés le temps de se dérouler en temps réel."""
+    def do_GET(self):
+        time.sleep(5)
+        self.send_response(200)
+        self.send_header('Content-Type', 'image/gif')
+        self.end_headers()
+        self.wfile.write(b'GIF89a\x01\x00\x01\x00\x00\x00\x00;')
+
+    def log_message(self, *a):
+        pass
+
+
+def cadre(nom, page, script, largeur, hauteur):
+    source = page.replace('</body>', script + '</body>')
+    return f'<iframe id="{html.escape(nom)}" style="width:{largeur}px;height:{hauteur}px;border:0" srcdoc="{html.escape(source)}"></iframe>\n'
+
+
+serveur = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Lente)
+threading.Thread(target=serveur.serve_forever, daemon=True).start()
+corps = ['<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><pre id="mesures"></pre>\n']
+corps += [cadre(f'essai|{nom}', pages[u], script, 380, 560) for nom, (u, script) in ESSAIS.items()]      # en premier : visibles à l'écran
+corps += [cadre(f'{largeur}|{u}', pages[u], MESURE, largeur, 800) for largeur, urls in LARGEURS.items() for u in urls]
+corps.append(f'<img src="http://127.0.0.1:{serveur.server_address[1]}/lente.gif" alt="" width="1" height="1"></body></html>')
+
+exe = pdf.navigateur()
+check('un navigateur est disponible (Chrome, Edge ou Chromium)', bool(exe), 'aucun : installez-en un, ou indiquez-le par CHROMIUM_BIN')
+mesures, erreur = {}, ''
+if exe:
+    with tempfile.TemporaryDirectory(prefix='facturna-ecran-', ignore_cleanup_errors=True) as tmp:
+        source = os.path.join(tmp, 'ecrans.html')
+        with open(source, 'w', encoding='utf-8') as f:
+            f.write(''.join(corps))
+        commande = [exe, '--headless', '--disable-gpu', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking',
+                    '--disable-sync', '--no-first-run', '--no-default-browser-check', f'--user-data-dir={os.path.join(tmp, "profil")}',
+                    '--window-size=1400,1000']
+        if os.name != 'nt':
+            commande += ['--no-sandbox', '--disable-dev-shm-usage']
+        debut = time.time()
+        try:
+            p = subprocess.run(commande + ['--dump-dom', pathlib.Path(source).as_uri()], capture_output=True, timeout=180,
+                               env=dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp))
+            m = re.search(r'<pre id="mesures">(.*?)</pre>', p.stdout.decode('utf-8', 'replace'), re.S)
+            if m:
+                mesures = dict(json.loads(ligne) for ligne in html.unescape(m.group(1)).strip().splitlines() if ligne.strip())
+            erreur = p.stderr.decode('utf-8', 'replace')[-300:]
+        except (subprocess.TimeoutExpired, OSError) as e:
+            erreur = str(e)
+        print(f'navigateur : {exe} — {len(mesures)} cadres mesurés en {time.time() - debut:.1f} s')
+serveur.shutdown()
+attendus = len(ESSAIS) + sum(len(u) for u in LARGEURS.values())
+check(f'le navigateur a mesuré les {attendus} cadres', len(mesures) == attendus, (len(mesures), erreur))
+
+
+def m(largeur, url):
+    return mesures.get(f'{largeur}|{url}') or {}
+
+
+# ═══ Téléphone : 320 px (petit modèle) et 380 px ═══
+APPLI = SOCIETE + CONSOLE
+LISTES = ['/documents?type=facture', '/documents?type=achat', '/clients', '/fournisseurs', '/articles', '/echeancier', '/journal',
+          '/utilisateurs', '/plateforme', '/plateforme/operateurs', f'/documents/{FA}', '/documents/new?type=facture']
+for largeur in (320, 380):
+    faux = [(u, m(largeur, u).get('l')) for u in pages if m(largeur, u).get('l') != largeur]
+    check(f'{largeur} px : chaque écran est bien affiché à cette largeur', faux == [], faux[:4])
+    hors = [(u, m(largeur, u).get('page'), m(largeur, u).get('hors')) for u in pages
+            if m(largeur, u).get('n') != 0 or not m(largeur, u).get('page') or m(largeur, u)['page'] > largeur]
+    check(f"{largeur} px : rien ne dépasse de l'écran ni de sa carte, sur {len(pages)} écrans", hors == [], hors[:4])
+    glisse = [(u, m(largeur, u).get('glisse')) for u in pages if m(largeur, u).get('glisse') != []]
+    check(f'{largeur} px : aucun tableau à faire glisser de côté (seule la ligne des mois glisse)', glisse == [], glisse[:4])
+    petits = [(u, m(largeur, u).get('petits')) for u in pages if m(largeur, u).get('petits') != []]
+    check(f"{largeur} px : tous les champs font 16 px (pas d'agrandissement automatique sur iPhone)", petits == [], petits[:4])
+    sans_barre = [(u, m(largeur, u).get('barre'), m(largeur, u).get('menu')) for u in APPLI
+                  if m(largeur, u).get('barre') != 'flex' or (m(largeur, u).get('menu') or [''])[0] != 'hidden'
+                  or m(largeur, u)['menu'][1] >= 0 or m(largeur, u)['menu'][2] != 'fixed']
+    check(f"{largeur} px : barre du haut affichée, menu replié hors de l'écran", sans_barre == [], sans_barre[:4])
+    tableaux = [(u, m(largeur, u).get('fiches'), m(largeur, u).get('ligne')) for u in LISTES
+                if not m(largeur, u).get('fiches') or m(largeur, u).get('ligne') != 'grid']
+    check(f'{largeur} px : les listes sont en fiches', tableaux == [], tableaux[:4])
+    check(f'{largeur} px : liste des factures — les colonnes HT et TVA sont masquées (elles restent sur la fiche du document)',
+          m(largeur, '/documents?type=facture').get('secondaires') == ['none'], m(largeur, '/documents?type=facture').get('secondaires'))
+
+# ═══ Tablette (768 px) : même barre et même menu, mais les tableaux restent des tableaux ═══
+hors = [(u, m(768, u).get('page'), m(768, u).get('hors')) for u in GRANDS if m(768, u).get('n') != 0 or not m(768, u).get('page') or m(768, u)['page'] > 768]
+check("tablette : rien ne dépasse de l'écran", hors == [], hors[:4])
+check('tablette : barre du haut et menu coulissant, tableaux conservés',
+      all(m(768, u).get('barre') == 'flex' and (m(768, u).get('menu') or [''])[0] == 'hidden' for u in GRANDS if u != '/login')
+      and all(m(768, u).get('ligne') == 'table-row' for u in ('/documents?type=facture', '/clients', '/utilisateurs')),
+      [(u, m(768, u).get('barre'), m(768, u).get('ligne')) for u in GRANDS][:5])
+check('tablette : la liste des factures tient sans glisser, colonnes HT et TVA masquées',
+      m(768, '/documents?type=facture').get('glisse') == [] and m(768, '/documents?type=facture').get('secondaires') == ['none'],
+      (m(768, '/documents?type=facture').get('glisse'), m(768, '/documents?type=facture').get('secondaires')))
+print('   zones qui glissent sur tablette :', [(u, m(768, u).get('glisse')) for u in GRANDS if m(768, u).get('glisse')])
+
+# ═══ Ordinateur (1280 px) : rien ne change — menu latéral fixe, pas de barre, tableaux ═══
+hors = [(u, m(1280, u).get('page'), m(1280, u).get('hors')) for u in GRANDS if m(1280, u).get('n') != 0 or not m(1280, u).get('page') or m(1280, u)['page'] > 1280]
+check("ordinateur : rien ne dépasse de l'écran", hors == [], hors[:4])
+check('ordinateur : menu latéral visible et fixe, aucune barre de téléphone, tableaux en colonnes',
+      all(m(1280, u).get('barre') == 'none' and m(1280, u).get('menu') == ['visible', 0, 'sticky'] for u in GRANDS if u != '/login')
+      and all(m(1280, u).get('ligne') == 'table-row' for u in ('/documents?type=facture', '/clients', '/utilisateurs')),
+      [(u, m(1280, u).get('barre'), m(1280, u).get('menu'), m(1280, u).get('ligne')) for u in GRANDS][:5])
+check('ordinateur : la liste des factures garde toutes ses colonnes (HT et TVA comprises)',
+      m(1280, '/documents?type=facture').get('secondaires') == ['table-cell'], m(1280, '/documents?type=facture').get('secondaires'))
+
+# ═══ Essais animés, sur un écran de téléphone (380 × 560) ═══
+e = mesures.get('essai|menu') or {}
+cycles = e.get('cycles') or [{}, {}]
+check("menu : le bouton l'ouvre en glissant, « Échap » puis un appui à côté le referment",
+      len(cycles) == 2 and all(cy.get('ouvert') == ['visible', 0, 'true'] and (cy.get('ferme') or [0, 0])[1] < -250 for cy in cycles)
+      and all(cy.get('depart', [0, 0])[1] < 0 for cy in cycles), e)
+check("menu : fermé, il est retiré du clavier et des lecteurs d'écran, et le bouton l'annonce",
+      all((cy.get('ferme') or ['', 0, ''])[0] == 'hidden' and cy['ferme'][2] == 'false' for cy in cycles)
+      and (e.get('avant') or [''])[0] == 'hidden' and e.get('images', 0) > 5, e)
+
+e = mesures.get('essai|ligne') or {}
+check('saisie : une ligne ajoutée reçoit les mêmes libellés que la première (Qté, Prix HT, TVA…)',
+      e.get('apres') == e.get('avant', 0) + 1 and e.get('libelles') == e.get('modele') and 'Qté' in (e.get('libelles') or [])
+      and e.get('ligne') == 'grid', e)
+check("saisie : la ligne ajoutée ne dépasse pas ; le bouton qui la retire dit ce qu'il fait",
+      e.get('n') == 0 and e.get('page') == 380 and 'Retirer la ligne' in str(e.get('retirer')) and e.get('fin') == e.get('avant'), e)
+
+for nom in ('envoyer', 'mot de passe'):
+    e = mesures.get(f'essai|{nom}') or {}
+    z, ecran = e.get('zone') or [0, 0, 0, 0], e.get('ecran') or [0, 0]
+    check(f"fenêtre « {nom} » : en bas de l'écran, entière, par-dessus la page",
+          e.get('ouverte') is True and e.get('position') == 'fixed' and z[0] >= 0 and z[1] <= ecran[0] and z[2] >= 0
+          and 0 < ecran[1] - z[3] <= 20 and e.get('hors') == 0, e)
+    check(f'fenêtre « {nom} » : un appui dedans la laisse ouverte, un appui en dehors la referme',
+          e.get('resteOuverte') is True and e.get('refermee') is True, e)
+
+e = mesures.get('essai|modale') or {}
+check("fenêtre « nouvel exercice » : plus haute que l'écran, elle part du haut et défile jusqu'à ses boutons",
+      e.get('haut', -1) >= 0 and e.get('defile') == 'auto' and e.get('contenu', 0) >= e.get('bas', 0)
+      and 0 < e.get('basApresDefilement', 0) <= e.get('ecran', 0) and e.get('gauche', -1) >= 0 and e.get('droite', 999) <= e.get('largeur', 0), e)
+
+b.fin()

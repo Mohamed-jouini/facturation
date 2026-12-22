@@ -13,6 +13,15 @@
   .badge-total { background:var(--gold-soft); color:var(--gold-2); border-radius:12px; padding:3px 12px; font-size:12px; font-weight:700; font-family:var(--sans); }
   .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
   tr.annule td:not(.actions):not(.etat) { opacity:.5; text-decoration:line-through; }
+  .bascule-filtres { display:none; }
+  /* Téléphone : les filtres sont repliés derrière un bouton, pour laisser la place à la liste */
+  @media screen and (max-width:700px) {
+    .bascule-filtres { display:inline-flex; }
+    .filter-bar { padding:12px 14px; margin-bottom:12px; }
+    .filter-bar:not(.ouvert) { display:none; }
+    .filter-group { flex:1 1 140px; min-width:0; }
+    .filter-group select, .filter-group input { width:100%; }
+  }
 </style>
 {% endblock %}
 
@@ -24,14 +33,19 @@
   {% endfor %}
 </div>
 {% endif %}
+{% set filtre_actif = client_id or date_debut or date_fin or statut %}
 <div class="entete-page">
   <h2>{{ dt.pluriel }} <span class="badge-total">{{ docs|length }}</span></h2>
-  {% if not lecture_seule %}
-  <a href="{{ BASE }}/documents/new?type={{ doc_type }}" class="btn btn-primary">{{ ico('plus') }} {{ dt.label }}</a>
-  {% endif %}
+  <div class="actions">
+    <button type="button" class="btn btn-secondary bascule-filtres" aria-controls="filtres" aria-expanded="{{ 'true' if filtre_actif else 'false' }}"
+            onclick="this.setAttribute('aria-expanded', document.getElementById('filtres').classList.toggle('ouvert'))">{{ ico('parametres') }} Filtres{% if filtre_actif %} ·{% endif %}</button>
+    {% if not lecture_seule %}
+    <a href="{{ BASE }}/documents/new?type={{ doc_type }}" class="btn btn-primary">{{ ico('plus') }} {{ dt.label }}</a>
+    {% endif %}
+  </div>
 </div>
 
-<div class="filter-bar">
+<div class="filter-bar{% if filtre_actif %} ouvert{% endif %}" id="filtres">
   <form method="GET">
     <input type="hidden" name="type" value="{{ doc_type }}">
     <div class="filter-group">
@@ -93,8 +107,8 @@
           <th>{{ tiers_label }}</th>
           <th>Date</th>
           <th>Échéance</th>
-          <th class="num">HT</th>
-          <th class="num">TVA</th>
+          <th class="num" data-mobile="non">HT</th>
+          <th class="num" data-mobile="non">TVA</th>
           <th class="num">Net TTC</th>
           {% if payable %}<th class="num">Reste dû</th>{% endif %}
           <th>État</th>

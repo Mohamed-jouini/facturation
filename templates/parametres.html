@@ -7,6 +7,9 @@
   .sec h3 { font-family:var(--sans); font-size:14px; font-weight:700; margin-bottom:12px; }
   .aide { font-size:11px; color:var(--ink-2); }
   .note { background:var(--gold-soft); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px; }
+  /* Aperçu du logo : même noir et même taille maximale que l'en-tête des documents (templates/document_pdf.html) */
+  .apercu-logo { display:inline-block; background:#151413; border-radius:8px; padding:12px 16px; }
+  .apercu-logo img { display:block; width:220px; height:66px; object-fit:contain; object-position:left center; }   /* 80 × 24 mm, en réduction */
 </style>
 {% endblock %}
 {% block content %}
@@ -53,19 +56,32 @@
         <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
           {% if cabinet.logo_url %}
           <div>
-            <img src="{{ cabinet.logo_url }}" alt="Logo" style="max-height:70px;max-width:200px;border:1px solid var(--line);border-radius:6px;padding:6px;background:#fff">
-            <div class="aide" style="margin-top:4px">Logo actuel</div>
+            {# Montré sur le noir de l'en-tête des documents : c'est là qu'il est imprimé, on voit tout de suite s'il y est lisible #}
+            <div class="apercu-logo"><img src="{{ cabinet.logo_url }}" alt="Logo actuel"></div>
+            <div class="aide" style="margin-top:4px">Logo actuel, tel qu'il sort sur l'en-tête noir des documents</div>
+            <button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="retirerLogo(this.form)">{{ ico('fermer') }} Retirer le logo</button>
           </div>
           {% endif %}
           <div style="flex:1;min-width:240px">
             <label>Importer un fichier</label>
             <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
-              <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1 1 170px;min-width:0">
+              <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1 1 170px;min-width:0" onchange="logoEnCours = apercuLogo(true)">
               <button type="button" onclick="uploadLogo()" class="btn btn-secondary">Importer</button>
+            </div>
+            {# Le fichier choisi est préparé dans le navigateur (marges retirées, passage en clair) et montré avant l'envoi #}
+            <div id="logoEssai" hidden style="margin-top:10px">
+              <div class="apercu-logo"><img id="logoApercu" alt="Aperçu du logo choisi"></div>
+              <div class="aide" id="logoInfo" style="margin-top:4px"></div>
+              <label id="logoClairLigne" style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer">
+                <input type="checkbox" id="logoClair" style="width:auto" onchange="logoEnCours = apercuLogo(false)">
+                <span>Passer le logo en clair<span id="logoClairConseil"></span></span>
+              </label>
             </div>
             <label style="margin-top:10px;display:block">Ou adresse https</label>
             <input type="text" name="logo_url" id="logoUrl" value="{{ cabinet.logo_url or '' }}" placeholder="https://…" style="margin-top:5px;width:100%">
-            <span class="aide">PNG, JPG, GIF ou WEBP — imprimé en haut des documents.</span>
+            <span class="aide">PNG, JPG, GIF ou WEBP. En haut des documents, le logo <strong>remplace</strong> le nom de la société
+              (sans logo, le nom s'écrit en grandes lettres dorées). L'en-tête est noir : à l'import, les marges vides du fichier
+              sont retirées et un logo foncé peut être passé en clair — l'aperçu montre le résultat avant l'envoi.</span>
           </div>
         </div>
       </div>
@@ -254,14 +270,125 @@
 
 {% block extra_script %}
 <script>
+// ── Logo : préparé dans le navigateur avant l'envoi ──
+// Sur les documents, le logo est posé sur un en-tête noir, dans un espace de 80 × 24 mm. Deux défauts courants l'y
+// rendent illisible : de grandes marges vides autour du dessin (il sort minuscule) et une couleur foncée.
+// L'image choisie est donc recadrée au plus près du dessin et, si la case est cochée, passée en clair.
+const LOGO_COTE_MAX = 1200;              // plus grand côté de l'image enregistrée, en pixels
+const LOGO_CLAIR = [246, 241, 228];      // blanc cassé, celui des textes de l'en-tête
+let logoPret = null;                     // image préparée pour le fichier choisi (null : le fichier part tel quel)
+let logoEnCours = Promise.resolve();     // préparation en cours, attendue avant l'envoi
+
+function lireFichier(fichier) {
+  return new Promise(function (ok, echec) {
+    const lecteur = new FileReader();
+    lecteur.onload = function () { ok(lecteur.result); };
+    lecteur.onerror = function () { echec(lecteur.error); };
+    lecteur.readAsDataURL(fichier);
+  });
+}
+
+function chargerImage(adresse) {
+  return new Promise(function (ok, echec) {
+    const image = new Image();
+    image.onload = function () { ok(image); };
+    image.onerror = function () { echec(new Error('image illisible')); };
+    image.src = adresse;
+  });
+}
+
+// Renvoie l'image recadrée (une « toile »), ses dimensions, et ce qu'on a constaté : fond transparent ou plein, logo foncé.
+async function preparerLogo(adresse, enClair) {
+  const image = await chargerImage(adresse);
+  const k = Math.min(1, LOGO_COTE_MAX / Math.max(image.naturalWidth, image.naturalHeight));
+  const w = Math.max(1, Math.round(image.naturalWidth * k)), h = Math.max(1, Math.round(image.naturalHeight * k));
+  const toile = document.createElement('canvas');
+  toile.width = w; toile.height = h;
+  const dessin = toile.getContext('2d', { willReadFrequently: true });
+  dessin.drawImage(image, 0, 0, w, h);
+  const pixels = dessin.getImageData(0, 0, w, h), p = pixels.data;
+
+  // Fond de l'image : transparent, ou d'une couleur unie quand les quatre coins ont la même couleur
+  let transparent = false;
+  for (let i = 3; i < p.length; i += 4) { if (p[i] < 250) { transparent = true; break; } }
+  const ecart = function (i, j) { return Math.abs(p[i] - p[j]) + Math.abs(p[i + 1] - p[j + 1]) + Math.abs(p[i + 2] - p[j + 2]); };
+  const coins = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + w - 1) * 4];
+  const fondUni = !transparent && coins.every(function (c) { return ecart(c, 0) <= 30; });
+
+  // Cadre du dessin (tout ce qui n'est pas du fond) et clarté moyenne de ce dessin
+  let x0 = w, y0 = h, x1 = -1, y1 = -1, clarte = 0, poids = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (transparent ? p[i + 3] <= 16 : (fondUni && ecart(i, 0) <= 30)) { continue; }
+      if (x < x0) { x0 = x; }
+      if (x > x1) { x1 = x; }
+      if (y < y0) { y0 = y; }
+      if (y > y1) { y1 = y; }
+      const a = p[i + 3] / 255;
+      clarte += (0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2]) / 255 * a;
+      poids += a;
+    }
+  }
+  if (x1 < 0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }        // image unie : gardée entière
+  const fonce = transparent && poids > 0 && clarte / poids < 0.45;
+
+  if (enClair && transparent) {                                   // le même dessin, d'une seule couleur claire
+    for (let i = 0; i < p.length; i += 4) { p[i] = LOGO_CLAIR[0]; p[i + 1] = LOGO_CLAIR[1]; p[i + 2] = LOGO_CLAIR[2]; }
+    dessin.putImageData(pixels, 0, 0);
+  }
+  const lw = x1 - x0 + 1, lh = y1 - y0 + 1;
+  const sortie = document.createElement('canvas');
+  sortie.width = lw; sortie.height = lh;
+  sortie.getContext('2d').drawImage(toile, x0, y0, lw, lh, 0, 0, lw, lh);
+  return { toile: sortie, largeur: lw, hauteur: lh, origine: [w, h], transparent: transparent, fonce: fonce,
+           recadre: lw < w * 0.9 || lh < h * 0.9,       // recadrage notable : signalé sous l'aperçu
+           clair: !!(enClair && transparent) };
+}
+
+// Aperçu du fichier choisi, sur le noir de l'en-tête. « nouveau » : un fichier vient d'être choisi (la case est alors
+// cochée d'office si le logo est foncé) ; sinon c'est la case qui vient de changer.
+async function apercuLogo(nouveau) {
+  const fichier = document.getElementById('logoFile').files[0], zone = document.getElementById('logoEssai');
+  const caseClair = document.getElementById('logoClair');
+  logoPret = null;
+  if (!fichier) { zone.hidden = true; return; }
+  try {
+    const adresse = await lireFichier(fichier);
+    let r = await preparerLogo(adresse, false);
+    if (nouveau) { caseClair.checked = r.fonce; }
+    if (caseClair.checked && r.transparent) { r = await preparerLogo(adresse, true); }
+    logoPret = r;
+    document.getElementById('logoApercu').src = r.toile.toDataURL('image/png');
+    document.getElementById('logoClairLigne').style.display = r.transparent ? 'flex' : 'none';
+    document.getElementById('logoClairConseil').textContent = r.fonce ? ' — conseillé : il est foncé et se lirait mal sur le noir' : '';
+    const notes = ["Aperçu sur l'en-tête noir des documents : cliquez sur « Importer » pour l'enregistrer."];
+    if (r.recadre) { notes.push('Marges vides retirées.'); }
+    if (!r.transparent) { notes.push('Ce logo a un fond plein : il sortira dans son cadre. Un PNG à fond transparent rend mieux.'); }
+    if (r.largeur < 240) { notes.push("Image petite : elle risque d'être floue à l'impression."); }
+    document.getElementById('logoInfo').textContent = notes.join(' ');
+    zone.hidden = false;
+  } catch (e) {
+    zone.hidden = true;        // image que le navigateur ne sait pas lire : elle part telle quelle, le serveur tranchera
+  }
+}
+
 async function uploadLogo() {
   const file = document.getElementById('logoFile').files[0];
   if (!file) { alert("Choisissez d'abord un fichier."); return; }
+  await logoEnCours;
+  const prepare = logoPret && await new Promise(function (ok) { logoPret.toile.toBlob(ok, 'image/png'); });
   const fd = new FormData();
-  fd.append('logo_file', file);
+  if (prepare) { fd.append('logo_file', prepare, 'logo.png'); } else { fd.append('logo_file', file); }
   const res = await fetch('{{ BASE }}/upload-logo', {method: 'POST', body: fd});
   const data = await res.json();
   if (data.ok) { location.reload(); } else { alert('Erreur : ' + (data.error || 'inconnue')); }
+}
+// Sans logo, les documents affichent le nom de la société : on vide l'adresse du logo et on enregistre les paramètres.
+function retirerLogo(form) {
+  if (!confirm('Retirer le logo ? Les documents afficheront le nom de la société à la place.')) { return; }
+  document.getElementById('logoUrl').value = '';
+  if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
 }
 </script>
 {% endblock %}

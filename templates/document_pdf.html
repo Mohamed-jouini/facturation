@@ -56,10 +56,10 @@
   .tete { position: relative; height: 50mm; flex: none; }
   .tete svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .marque { position: absolute; top: 9mm; inset-inline-start: var(--mx); max-width: 92mm; color: var(--or-clair); }
-  .marque img { max-height: 24mm; max-width: 80mm; object-fit: contain; display: block; }
+  /* Le logo occupe toujours la même place (80 × 24 mm au plus), calé à gauche : une petite image est agrandie, une grande réduite */
+  .marque img { width: 80mm; height: 24mm; object-fit: contain; object-position: left center; display: block; }
   .marque .nom { font-family: var(--serif); font-size: 27pt; line-height: 1.05; letter-spacing: .06em; text-transform: uppercase;
                  background: linear-gradient(100deg, var(--or) 0%, var(--or-clair) 45%, var(--or) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .marque .sous { font-size: 7.5pt; letter-spacing: .28em; text-transform: uppercase; color: var(--or); margin-top: 2.5mm; }
   .titre { position: absolute; bottom: 3mm; inset-inline-end: var(--mx); font-size: 22pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 
   .corps { padding: 0 var(--mx); flex: 1; display: flex; flex-direction: column; }
@@ -159,13 +159,14 @@
       <path d="M0,0 H210 V7 C178,13 150,13 128,30 C104,49 84,63 54,65 C34,66.5 14,64 0,61 Z" fill="url(#or)"/>
       <path d="M0,0 H210 V4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#151413"/>
     </svg>
+    {#- Le logo ou le nom, jamais les deux : un logo porte déjà le nom de la société, le répéter dessous faisait doublon.
+        Le nom reste de toute façon écrit en bas de page (avec l'adresse) et dans les informations de paiement. -#}
     <div class="marque">
       {% if logo %}
         <img src="{{ logo }}" alt="{{ cabinet.raison_sociale }}">
       {% else %}
         <div class="nom">{{ cabinet.raison_sociale or APP_NAME }}</div>
       {% endif %}
-      {% if logo and cabinet.raison_sociale %}<div class="sous">{{ cabinet.raison_sociale }}</div>{% endif %}
     </div>
     <div class="titre">{{ L.titre }}</div>
   </div>

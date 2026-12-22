@@ -223,6 +223,30 @@ r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(b'\x89PNG\r\n\x1a\n' + b'0
 check('logo PNG accepté et servi', r.status_code == 200 and c.get(r.json['url']).status_code == 200, r.text)
 check('page paramètres', c.get('/parametres').status_code == 200)
 
+# ── En-tête des documents : le logo ou le nom de la société, jamais les deux ──
+def entete(page):
+    return page[page.index('<div class="marque">'):page.index('<div class="titre">')]
+
+imprime = c.get(f'/documents/{fa}/pdf').text
+check("document imprimé : avec un logo, l'en-tête montre le logo seul, sans répéter le nom dessous",
+      '<img src="/logo/logo.png?v=' in entete(imprime) and 'class="nom"' not in entete(imprime) and 'class="sous"' not in imprime
+      and entete(imprime).count('D-Technology') == 1,          # une seule fois : le texte de remplacement de l'image
+      entete(imprime))
+check('document imprimé : le nom de la société reste écrit en bas de page et dans les informations de paiement',
+      'D-Technology' in imprime[imprime.index('<div class="pied">'):] and '<span>Raison sociale</span><span>D-Technology</span>' in imprime)
+p = c.get('/parametres').text
+check('paramètres : logo actuel montré sur fond noir, bouton pour le retirer, aperçu et passage en clair à l\'import',
+      '<div class="apercu-logo"><img src="/logo/logo.png?v=' in p and 'onclick="retirerLogo(this.form)"' in p
+      and 'id="logoEssai" hidden' in p and 'id="logoClair"' in p and 'async function preparerLogo(' in p)
+adresse_logo = b.one("SELECT logo_url u FROM societe")['u']
+b.sql("UPDATE societe SET logo_url = ''")           # ce que fait « Retirer le logo » : l'adresse vidée, puis enregistrée
+imprime = c.get(f'/documents/{fa}/pdf').text
+check("document imprimé : sans logo, l'en-tête écrit le nom de la société",
+      '<div class="nom">D-Technology</div>' in entete(imprime) and '<img' not in entete(imprime), entete(imprime))
+check('paramètres : sans logo, ni aperçu du logo actuel ni bouton de retrait',
+      '<div class="apercu-logo"><img src=' not in c.get('/parametres').text and 'onclick="retirerLogo' not in c.get('/parametres').text)
+b.sql("UPDATE societe SET logo_url = %s", (adresse_logo,))
+
 # ── Mot de passe / déconnexion ──
 post(c, '/compte/mot-de-passe', {'actuel': 'faux', 'nouveau': 'Nouveau-123456', 'confirmation': 'Nouveau-123456'})
 post(c, '/compte/mot-de-passe', {'actuel': MDP, 'nouveau': 'Nouveau-123456', 'confirmation': 'Nouveau-123456'})

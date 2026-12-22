@@ -9,16 +9,20 @@ facture sont essayés pour de vrai, animation comprise.
 Pourquoi des cadres : sous Windows, le navigateur sans interface refuse une fenêtre de moins de 500 px.
 Un cadre de 380 px donne à la page exactement l'écran d'un téléphone (les règles @media s'y appliquent).
 """
+import base64
 import html
 import http.server
+import io
 import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import tempfile
 import threading
 import time
+import zlib
 from datetime import date, timedelta
 
 from outils import Banc, doc_id, post
@@ -70,9 +74,26 @@ creer('devis', CLINIQUE, jour(-1), [('Câblage réseau', 1, 3400, 19)])
 creer('achat', BETA, jour(-20), [('Lot de câbles et connecteurs', 10, 48.5, 19)], numero='FB-2026-00917', rs_taux='1')
 post(c, '/utilisateurs/new', {'username': 'sami.comptable', 'nom': 'Sami Ben Abdallah, comptable', 'role': 'utilisateur',
                               'password': 'Saisie-Code-22', 'confirmation': 'Saisie-Code-22'})
+
+
+def image_png(largeur, hauteur, rvba):
+    """Une image PNG unie, fabriquée à la main (ni bibliothèque d'images ni fichier d'essai à embarquer)."""
+    def bloc(nom, contenu):
+        return struct.pack('>I', len(contenu)) + nom + contenu + struct.pack('>I', zlib.crc32(nom + contenu) & 0xFFFFFFFF)
+    lignes = (b'\x00' + bytes(rvba) * largeur) * hauteur
+    return (b'\x89PNG\r\n\x1a\n' + bloc(b'IHDR', struct.pack('>IIBBBBB', largeur, hauteur, 8, 6, 0, 0, 0))
+            + bloc(b'IDAT', zlib.compress(lignes)) + bloc(b'IEND', b''))
+
+
+# Le logo de la société : une bande dorée de 480 × 96 px. Les pages étant ouvertes comme des fichiers, l'image y est intégrée.
+LOGO = image_png(480, 96, (221, 187, 124, 255))
+LOGO_INTEGRE = 'data:image/png;base64,' + base64.b64encode(LOGO).decode()
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(LOGO), 'logo.png')}, content_type='multipart/form-data')
+integrer_logo = lambda page: re.sub(r'src="/logo/logo\.png\?v=\d+"', f'src="{LOGO_INTEGRE}"', page)   # noqa: E731
 pf = b.plateforme()
 anonyme = A.app.test_client()
-check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1)
+check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1
+      and r.status_code == 200 and b.one("SELECT logo_url u FROM societe")['u'].startswith('/logo/logo.png'))
 
 # ═══ Les écrans à mesurer ═══
 SOCIETE = ['/', '/documents?type=facture', '/documents?type=devis', '/documents?type=achat', f'/documents/{FA}', f'/documents/{FA}/edit',
@@ -87,8 +108,9 @@ for client, urls in ((c, SOCIETE), (pf, CONSOLE), (anonyme, CONNEXION)):
         r = client.get(u)
         if r.status_code != 200:
             illisibles.append((u, r.status_code))
-        pages[u] = r.text
+        pages[u] = integrer_logo(r.text)
 check(f'les {len(pages)} écrans répondent', illisibles == [], illisibles)
+IMPRIME = integrer_logo(c.get(f'/documents/{FA}/pdf').text)        # la facture telle qu'on l'imprime (feuille A4)
 # En plus grand, un échantillon suffit : la mise en page ne dépend plus de l'écran
 GRANDS = ['/', '/documents?type=facture', f'/documents/{FA}', '/documents/new?type=facture', '/clients', '/tva', '/parametres', '/utilisateurs',
           '/compte', '/plateforme', '/plateforme/societes/test', '/login']
@@ -193,8 +215,81 @@ MODALE = '<script>(function () {' + RELEVE + r"""
   noter(r);
 })();</script>"""
 
-ESSAIS = {'menu': ('/', MENU), 'ligne': ('/documents/new?type=facture', LIGNE), 'envoyer': (f'/documents/{FA}', FENETRE),
-          'mot de passe': ('/utilisateurs', FENETRE), 'modale': ('/exercices', MODALE)}
+# Import d'un logo (Paramètres) : l'image choisie est préparée dans le navigateur — marges retirées, passage en clair —,
+# montrée sur fond noir, puis envoyée. Les images d'essai sont dessinées sur place.
+LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
+  var d = document, r = {};
+  function dessiner(w, h, fond, x, y, lw, lh, couleur) {
+    var c = d.createElement('canvas'); c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    if (fond) { g.fillStyle = fond; g.fillRect(0, 0, w, h); }
+    g.fillStyle = couleur; g.fillRect(x, y, lw, lh);
+    return c.toDataURL('image/png');
+  }
+  function point(toile, x, y) { return Array.prototype.slice.call(toile.getContext('2d').getImageData(x, y, 1, 1).data); }
+  try {
+    // 1. Un logo bleu foncé, petit, au milieu d'une grande image transparente (le cas le plus courant)
+    var marges = dessiner(600, 400, null, 150, 180, 200, 40, '#1E4FA3');
+    var a = await preparerLogo(marges, false), b = await preparerLogo(marges, true);
+    r.marges = { taille: [a.largeur, a.hauteur], origine: a.origine, transparent: a.transparent, fonce: a.fonce, recadre: a.recadre,
+                 clair: [a.clair, b.clair], couleurs: point(a.toile, 100, 20), enClair: point(b.toile, 100, 20), tailleClair: [b.largeur, b.hauteur] };
+    // 2. Un logo déjà clair et bien cadré : rien à signaler
+    var c1 = await preparerLogo(dessiner(300, 100, null, 5, 3, 290, 94, '#F1E9DB'), false);
+    r.clair = { taille: [c1.largeur, c1.hauteur], fonce: c1.fonce, recadre: c1.recadre, transparent: c1.transparent };
+    // 3. Une image à fond plein (comme une photo du logo sur fond blanc) : recadrée, mais jamais passée en clair
+    var p1 = await preparerLogo(dessiner(300, 200, '#FFFFFF', 40, 60, 100, 50, '#000000'), true);
+    r.plein = { taille: [p1.largeur, p1.hauteur], transparent: p1.transparent, fonce: p1.fonce, clair: p1.clair, couleurs: point(p1.toile, 10, 10) };
+    // 4. Une très grande image : ramenée à 1200 px de côté
+    var g1 = await preparerLogo(dessiner(3000, 600, '#B8914F', 0, 0, 1, 1, '#B8914F'), false);
+    r.grande = { origine: g1.origine, taille: [g1.largeur, g1.hauteur] };
+    // 5. Le parcours à l'écran : fichier choisi → aperçu sur fond noir → envoi de l'image préparée
+    var fichier = new File([await (await fetch(marges)).blob()], 'mon logo.png', { type: 'image/png' });
+    var choix = new DataTransfer(); choix.items.add(fichier);
+    d.getElementById('logoFile').files = choix.files;
+    logoEnCours = apercuLogo(true); await logoEnCours;
+    r.ecran = { visible: !d.getElementById('logoEssai').hidden, coche: d.getElementById('logoClair').checked,
+                info: d.getElementById('logoInfo').textContent, conseil: d.getElementById('logoClairConseil').textContent,
+                apercu: d.getElementById('logoApercu').src.slice(0, 22), ligne: getComputedStyle(d.getElementById('logoClairLigne')).display,
+                fond: getComputedStyle(d.querySelector('#logoEssai .apercu-logo')).backgroundColor };
+    r.hors = releve().n;                                   // aperçu affiché : rien ne dépasse d'un écran de téléphone
+    var envoi = null;
+    window.fetch = async function (adresse, o) {
+      envoi = { adresse: adresse, methode: o.method, fichier: o.body.get('logo_file') };
+      return { json: async function () { return { ok: false, error: 'essai' }; } };
+    };
+    window.alert = function (texte) { r.alerte = texte; };
+    await uploadLogo();
+    var recu = await createImageBitmap(envoi.fichier);
+    r.envoi = { adresse: envoi.adresse, methode: envoi.methode, nom: envoi.fichier.name, type: envoi.fichier.type, taille: [recu.width, recu.height] };
+    // Case décochée : le logo part recadré, dans ses couleurs d'origine
+    d.getElementById('logoClair').checked = false;
+    logoEnCours = apercuLogo(false); await logoEnCours;
+    r.decoche = { clair: logoPret.clair, taille: [logoPret.largeur, logoPret.hauteur], couleurs: point(logoPret.toile, 100, 20) };
+    // Logo actuel : montré sur le noir de l'en-tête, à la même proportion (80 × 24 mm)
+    var actuel = d.querySelector('.apercu-logo img:not(#logoApercu)');
+    r.actuel = { taille: [actuel.getBoundingClientRect().width, actuel.getBoundingClientRect().height],
+                 fond: getComputedStyle(actuel.parentElement).backgroundColor, retirer: !!d.querySelector('button[onclick^="retirerLogo"]') };
+  } catch (e) { r.erreur = String(e && e.stack || e); }
+  noter(r);
+})();</script>"""
+
+# Facture imprimable : dans l'en-tête, le logo seul, toujours à la même place (80 × 24 mm, à 17 mm du bord)
+IMPRESSION = '<script>(function () {' + RELEVE + r"""
+  setTimeout(function () {
+    var d = document, img = d.querySelector('.marque img'), z = img.getBoundingClientRect(), mm = 96 / 25.4;
+    var feuille = d.querySelector('.page').getBoundingClientRect(), s = getComputedStyle(img);
+    noter({ largeur: Math.round(z.width / mm), hauteur: Math.round(z.height / mm), gauche: Math.round((z.left - feuille.left) / mm),
+            haut: Math.round((z.top - feuille.top) / mm), ajustement: s.objectFit, position: s.objectPosition,
+            textes: d.querySelectorAll('.marque .nom, .marque .sous').length, image: [img.naturalWidth, img.naturalHeight],
+            pied: d.querySelector('.pied .d').textContent.replace(/\s+/g, ' ').trim().slice(0, 40) });
+  }, 400);
+})();</script>"""
+
+# nom de l'essai : (page, script ajouté à la fin, largeur et hauteur du cadre)
+ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?type=facture'], LIGNE, 380, 560),
+          'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
+          'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
+          'imprime': (IMPRIME, IMPRESSION, 900, 700)}
 
 
 # ═══ Une seule page, ouverte une seule fois par le navigateur ═══
@@ -220,7 +315,7 @@ def cadre(nom, page, script, largeur, hauteur):
 serveur = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Lente)
 threading.Thread(target=serveur.serve_forever, daemon=True).start()
 corps = ['<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><pre id="mesures"></pre>\n']
-corps += [cadre(f'essai|{nom}', pages[u], script, 380, 560) for nom, (u, script) in ESSAIS.items()]      # en premier : visibles à l'écran
+corps += [cadre(f'essai|{nom}', page, script, largeur, hauteur) for nom, (page, script, largeur, hauteur) in ESSAIS.items()]   # en premier : visibles à l'écran
 corps += [cadre(f'{largeur}|{u}', pages[u], MESURE, largeur, 800) for largeur, urls in LARGEURS.items() for u in urls]
 corps.append(f'<img src="http://127.0.0.1:{serveur.server_address[1]}/lente.gif" alt="" width="1" height="1"></body></html>')
 
@@ -333,5 +428,45 @@ e = mesures.get('essai|modale') or {}
 check("fenêtre « nouvel exercice » : plus haute que l'écran, elle part du haut et défile jusqu'à ses boutons",
       e.get('haut', -1) >= 0 and e.get('defile') == 'auto' and e.get('contenu', 0) >= e.get('bas', 0)
       and 0 < e.get('basApresDefilement', 0) <= e.get('ecran', 0) and e.get('gauche', -1) >= 0 and e.get('droite', 999) <= e.get('largeur', 0), e)
+
+# ═══ Logo de la société : préparé à l'import, seul dans l'en-tête des documents ═══
+CLAIR = [246, 241, 228, 255]            # blanc cassé dans lequel un logo foncé est repassé
+e = mesures.get('essai|logo') or {}
+check('logo : aucune erreur pendant les essais', e != {} and 'erreur' not in e, e.get('erreur', e))
+x = e.get('marges') or {}
+check('logo : les marges vides sont retirées (600 × 400 → 200 × 40, le dessin seul)',
+      x.get('taille') == [200, 40] and x.get('origine') == [600, 400] and x.get('recadre') is True and x.get('transparent') is True, x)
+check('logo : un logo foncé est reconnu, et repassé en clair seulement si on le demande',
+      x.get('fonce') is True and x.get('clair') == [False, True] and x.get('couleurs') == [30, 79, 163, 255]
+      and x.get('enClair') == CLAIR and x.get('tailleClair') == [200, 40], x)
+x = e.get('clair') or {}
+check('logo : un logo clair et bien cadré est gardé tel quel, sans proposition',
+      x.get('taille') == [290, 94] and x.get('fonce') is False and x.get('recadre') is False and x.get('transparent') is True, x)
+x = e.get('plein') or {}
+check("logo : une image à fond plein est recadrée à son dessin, jamais repassée en clair",
+      x.get('taille') == [100, 50] and x.get('transparent') is False and x.get('fonce') is False and x.get('clair') is False
+      and x.get('couleurs') == [0, 0, 0, 255], x)
+x = e.get('grande') or {}
+check('logo : une très grande image est ramenée à 1200 px de côté', x.get('origine') == [1200, 240] and x.get('taille') == [1200, 240], x)
+x = e.get('ecran') or {}
+check("logo : le fichier choisi est montré sur fond noir, case « en clair » cochée d'office pour un logo foncé",
+      x.get('visible') is True and x.get('coche') is True and 'Marges vides retirées' in x.get('info', '') and 'foncé' in x.get('conseil', '')
+      and x.get('apercu') == 'data:image/png;base64,' and x.get('ligne') == 'flex' and x.get('fond') == 'rgb(21, 20, 19)' and e.get('hors') == 0, (x, e.get('hors')))
+x = e.get('envoi') or {}
+check("logo : c'est l'image préparée qui est envoyée (PNG recadré), à la bonne adresse",
+      x.get('adresse') == '/upload-logo' and x.get('methode') == 'POST' and x.get('nom') == 'logo.png' and x.get('type') == 'image/png'
+      and x.get('taille') == [200, 40] and 'essai' in e.get('alerte', ''), (x, e.get('alerte')))
+x = e.get('decoche') or {}
+check('logo : case décochée, il part recadré dans ses couleurs',
+      x.get('clair') is False and x.get('taille') == [200, 40] and x.get('couleurs') == [30, 79, 163, 255], x)
+x = e.get('actuel') or {}
+check("logo : le logo en place est montré sur le noir de l'en-tête, avec le bouton pour le retirer",
+      x.get('taille') == [220, 66] and x.get('fond') == 'rgb(21, 20, 19)' and x.get('retirer') is True, x)
+
+e = mesures.get('essai|imprime') or {}
+check("document imprimé : le logo seul dans l'en-tête, sans le nom dessous, à sa place (80 × 24 mm à 17 mm du bord)",
+      e.get('largeur') == 80 and e.get('hauteur') == 24 and e.get('gauche') == 17 and e.get('haut') == 9 and e.get('textes') == 0
+      and e.get('ajustement') == 'contain' and e.get('position') == '0% 50%' and e.get('image') == [480, 96], e)
+check('document imprimé : le nom de la société reste en bas de page', e.get('pied', '').startswith('Société Tunisienne de Distribution'), e.get('pied'))
 
 b.fin()

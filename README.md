@@ -76,6 +76,24 @@ lourde (plusieurs centaines de Mo) et sa première construction plus longue.
 ou « Tout dans un seul classeur Excel ». Le CSV utilise « ; » et la virgule décimale (Excel en
 français). Chaque export est noté dans le journal de sécurité.
 
+### Logo de la société sur les documents
+
+**Paramètres → Logo.** En haut des documents, le logo **remplace** le nom de la société : l'un ou
+l'autre, jamais les deux. Sans logo, le nom s'écrit en grandes lettres dorées. Dans tous les cas le
+nom reste écrit en bas de page, avec l'adresse, et dans les informations de paiement.
+
+L'en-tête est noir et le logo y dispose de 80 × 24 mm. Pour qu'il y soit lisible, le fichier choisi
+est préparé dans le navigateur avant l'envoi :
+
+- les **marges vides** autour du dessin sont retirées (sinon le logo sortirait minuscule) ;
+- un logo **foncé** à fond transparent peut être **passé en clair** : la case est cochée d'office
+  quand le logo est foncé, et se décoche pour garder ses couleurs ;
+- un **aperçu sur fond noir** montre le résultat avant de cliquer sur « Importer ».
+
+Un fichier PNG à fond transparent donne le meilleur résultat ; une image à fond plein (photo, JPG)
+sort dans son cadre. « Retirer le logo » revient au nom de la société. Un logo importé avant cette
+version n'est pas modifié : il suffit de le réimporter une fois.
+
 ### Sur téléphone
 
 Rien à installer : on ouvre la même adresse dans le navigateur du téléphone, avec les mêmes

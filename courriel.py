@@ -1,4 +1,5 @@
 """Envoi d'e-mails par SMTP et modèles de messages (aucune dépendance à l'application)."""
+import base64
 import re
 import smtplib
 import socket
@@ -57,10 +58,28 @@ def _une_ligne(texte, maxi=200):
     return re.sub(r'[\r\n\x00-\x1f]+', ' ', texte or '').strip()[:maxi]
 
 
+def _reponse(e):
+    """Réponse du serveur jointe à une erreur SMTP : « 535 5.7.8 Error: authentication failed »."""
+    texte = e.smtp_error.decode('utf-8', 'replace') if isinstance(e.smtp_error, bytes) else str(e.smtp_error)
+    return _une_ligne(f'{e.smtp_code} {texte}', 110)
+
+
 def _expliquer(e, cfg):
     hote = f"{cfg.get('host')}:{cfg.get('port')}"
     if isinstance(e, smtplib.SMTPAuthenticationError):
-        return "Identifiant ou mot de passe refusé par le serveur d'envoi."
+        # La connexion et le chiffrement ont réussi : c'est le couple identifiant / mot de passe que le serveur refuse.
+        # Sa réponse exacte est citée (elle dit parfois pourquoi) ; viennent ensuite les causes les plus fréquentes.
+        mdp = cfg.get('password') or ''
+        if not mdp:
+            conseil = "aucun mot de passe n'est enregistré : saisissez celui de la boîte mail"
+        elif mdp != mdp.strip():
+            conseil = 'le mot de passe enregistré commence ou finit par une espace : ressaisissez-le'
+        else:
+            conseil = ("vérifiez le mot de passe (celui de la boîte mail, pas celui de Facturna) et l'identifiant "
+                       "(adresse complète, ou partie avant @, selon le serveur)")
+        return f"Identifiant ou mot de passe refusé par le serveur d'envoi (« {_reponse(e)} ») : {conseil}."
+    if isinstance(e, UnicodeError):
+        return "Caractère non pris en charge dans l'identifiant ou une adresse : n'utilisez que des lettres non accentuées."
     if isinstance(e, smtplib.SMTPRecipientsRefused):
         return 'Adresse du destinataire refusée par le serveur.'
     if isinstance(e, smtplib.SMTPSenderRefused):
@@ -111,7 +130,40 @@ def envoyer(cfg, destinataires, objet, texte, pieces=(), cci=()):
                 serveur.starttls(context=contexte)
                 serveur.ehlo()
             if cfg.get('user'):
-                serveur.login(cfg['user'], cfg.get('password', ''))
+                _identifier(serveur, cfg['user'], cfg.get('password', ''))
             serveur.send_message(msg, to_addrs=list(destinataires) + list(cci))
-    except (smtplib.SMTPException, OSError) as e:
+    except (smtplib.SMTPException, OSError, UnicodeError) as e:
         raise CourrielErreur(_expliquer(e, cfg)) from None
+
+
+def _identifier(serveur, user, password):
+    """S'identifie auprès du serveur d'envoi.
+
+    Le module smtplib de Python n'accepte que des identifiants en ASCII : un mot de passe comportant é, è, à, ç, €…
+    provoquait une erreur interne au lieu d'un envoi. Dans ce cas, l'identification est faite ici, en UTF-8, comme
+    le prévoit la méthode PLAIN (RFC 4616) ; à défaut, avec la méthode LOGIN.
+    """
+    try:
+        (user + password).encode('ascii')
+    except UnicodeEncodeError:
+        pass
+    else:
+        return serveur.login(user, password)
+    serveur.ehlo_or_helo_if_needed()
+    if not serveur.has_extn('auth'):
+        raise smtplib.SMTPNotSupportedError("SMTP AUTH extension not supported by server.")
+    proposees = serveur.esmtp_features['auth'].upper().split()
+    b64 = lambda t: base64.b64encode(t.encode('utf-8')).decode('ascii')       # noqa: E731
+    if 'PLAIN' in proposees:
+        code, reponse = serveur.docmd('AUTH', 'PLAIN ' + b64(f'\0{user}\0{password}'))
+    elif 'LOGIN' in proposees:
+        code, reponse = serveur.docmd('AUTH', 'LOGIN')
+        if code == 334:
+            code, reponse = serveur.docmd(b64(user))
+        if code == 334:
+            code, reponse = serveur.docmd(b64(password))
+    else:
+        raise smtplib.SMTPException('Aucune méthode d\'identification commune avec le serveur.')
+    if code not in (235, 503):              # 235 : identifié ; 503 : déjà identifié
+        raise smtplib.SMTPAuthenticationError(code, reponse)
+    return code, reponse

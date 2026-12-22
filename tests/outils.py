@@ -163,6 +163,37 @@ def motif(n, graine=0):
     return bytes((i * 37 + (i // 7) * 11 + (i * i) % 251 + graine * 53 + 5) % 256 for i in range(n))
 
 
+class BoiteAuth:
+    """Faux serveur d'envoi : garde les messages reçus et les identifiants présentés (en octets, tels que reçus)."""
+    def __init__(self, compte, mdp):
+        self.compte, self.mdp, self.recus, self.presentes = compte.encode('utf-8'), mdp.encode('utf-8'), [], []
+
+    async def handle_DATA(self, serveur, session, enveloppe):
+        self.recus.append(enveloppe)
+        return '250 Message accepté'
+
+    def __call__(self, serveur, session, enveloppe, methode, donnees):          # vérification du mot de passe
+        from aiosmtpd.smtp import AuthResult, LoginPassword
+        if not isinstance(donnees, LoginPassword):
+            return AuthResult(success=False, handled=False)
+        self.presentes.append((methode, donnees.login, donnees.password))
+        # handled=False : en cas d'échec, aiosmtpd répond lui-même « 535 » (sinon il ne répond rien et le client attend)
+        return AuthResult(success=(donnees.login, donnees.password) == (self.compte, self.mdp), handled=False)
+
+
+def serveur_auth(compte, mdp, **options):
+    """Démarre un faux serveur d'envoi qui exige ce compte et ce mot de passe : (contrôleur, boîte, port)."""
+    import socket
+    from aiosmtpd.controller import Controller
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    boite = BoiteAuth(compte, mdp)
+    ctl = Controller(boite, hostname='127.0.0.1', port=port, authenticator=boite, auth_require_tls=False, auth_required=True, **options)
+    ctl.start()
+    return ctl, boite, port
+
+
 def doc_id(resp):
     """Identifiant du document vers lequel la réponse redirige."""
     return int(re.search(r'/documents/(\d+)', resp.headers.get('Location', '')).group(1))

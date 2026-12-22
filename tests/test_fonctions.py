@@ -463,6 +463,48 @@ env, msg = boite.dernier()
 check("message d'essai reçu", 'envoyé à moi@exemple.tn' in message(c, r) and env.rcpt_tos == ['moi@exemple.tn'] and 'Essai' in msg['Subject']
       and 'facturation@exemple.tn' in msg['From'] and 'D-Technology' in msg['From'], (env.rcpt_tos, msg['Subject'], msg['From']))
 
+# « Enregistrer et envoyer un essai » : un seul bouton, dans le formulaire des réglages. Autrefois l'essai était un
+# formulaire à part qui n'utilisait que les réglages déjà enregistrés : un mot de passe tapé puis essayé sans avoir
+# d'abord cliqué « Enregistrer » était ignoré sans prévenir, et le serveur répondait « mot de passe refusé ».
+import html  # noqa: E402
+from outils import serveur_auth  # noqa: E402
+lire = lambda r: html.unescape(message(c, r))   # noqa: E731
+t = c.get('/parametres').text
+check('paramètres : essai dans le formulaire des réglages, « Enregistrer » restant le bouton par défaut',
+      t.index("Enregistrer les réglages d'e-mail") < t.index('name="essai" value="1"') and 'name="essai_a"' in t
+      and 'action="/parametres/email-test"' not in t and 'Afficher la saisie' in t and 'pas celui de Facturna' in t)
+n_avant = len(boite.recus)
+r = post(c, '/parametres/email', dict(REGLAGES, smtp_password='', essai='1', essai_a='moi@exemple.tn'))
+t = lire(r)
+check('« Enregistrer et envoyer un essai » : réglages enregistrés puis message envoyé',
+      "Réglages d'envoi des e-mails enregistrés" in t and 'envoyé à moi@exemple.tn' in t and len(boite.recus) == n_avant + 1, t[:300])
+r = post(c, '/parametres/email', dict(REGLAGES, smtp_password='', essai_a='moi@exemple.tn'))
+check("« Enregistrer » seul n'envoie rien, même avec une adresse d'essai remplie", len(boite.recus) == n_avant + 1 and 'envoyé à' not in lire(r))
+r = post(c, '/parametres/email', dict(REGLAGES, smtp_password='', essai='1', essai_a='pas une adresse'))
+t = lire(r)                                     # une seule lecture : la page suivante n'a plus les messages
+check("essai vers une adresse invalide : refusé, réglages tout de même enregistrés", 'invalide' in t and 'enregistrés' in t, t[:300])
+
+ctl, boite_auth, port_auth = serveur_auth('boite@exemple.tn', 'Nouveau-Code-é9')
+AUTH = dict(REGLAGES, smtp_port=str(port_auth), smtp_user='boite@exemple.tn', essai='1', essai_a='moi@exemple.tn')
+try:
+    r = post(c, '/parametres/email', dict(AUTH, smtp_password='Nouveau-Code-é9'))
+    t = lire(r)
+    check("mot de passe tapé puis « Enregistrer et envoyer un essai » : enregistré et utilisé aussitôt (accents compris)",
+          'envoyé à moi@exemple.tn' in t and len(boite_auth.recus) == 1
+          and boite_auth.presentes[-1][1:] == (b'boite@exemple.tn', 'Nouveau-Code-é9'.encode())
+          and b.one("SELECT smtp_password p FROM societe")['p'] == 'Nouveau-Code-é9', (t[:300], boite_auth.presentes))
+    r = post(c, '/parametres/email', dict(AUTH, smtp_password='Code-Faux-77'))
+    t = lire(r)
+    dernier = b.one("SELECT ok, erreur FROM envois WHERE genre = 'test' ORDER BY id DESC LIMIT 1")
+    check("mot de passe refusé : la réponse du serveur est montrée avec le conseil, et notée dans l'historique",
+          "Essai non envoyé : Identifiant ou mot de passe refusé par le serveur d'envoi (« 535 " in t and 'pas celui de Facturna' in t
+          and dernier['ok'] is False and dernier['erreur'].startswith('Identifiant ou mot de passe refusé'), (t[:400], dernier))
+finally:
+    ctl.stop()
+post(c, '/parametres/email', REGLAGES)          # retour au serveur sans mot de passe des essais suivants
+check('réglages remis pour la suite des essais', b.one("SELECT smtp_port p, smtp_user u, smtp_password m FROM societe")
+      == {'p': PORT, 'u': '', 'm': 'secret-smtp-123'})
+
 # Envoi d'une facture avec son PDF
 n_avant = len(boite.recus)
 r = post(c, f'/documents/{e1}/envoyer', {'a': 'gamma@exemple.tn; compta@gamma.tn', 'objet': 'Votre facture', 'message': 'Bonjour,\nci-joint.', 'copie': 'on'})

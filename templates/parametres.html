@@ -169,7 +169,8 @@
     <form method="POST" action="{{ BASE }}/parametres/email">
       <div class="sec">
         <h3>Serveur d'envoi (SMTP)</h3>
-        <div class="note">Ces réglages sont fournis par votre hébergeur de messagerie. Le mot de passe n'est jamais réaffiché.</div>
+        <div class="note">Ces réglages sont fournis par votre hébergeur de messagerie. Le mot de passe est celui de la boîte mail
+          (pas celui de Facturna) ; une fois enregistré, il n'est jamais réaffiché.</div>
         <div class="form-grid trois">
           <div class="form-group">
             <label>Serveur</label>
@@ -191,7 +192,11 @@
           </div>
           <div class="form-group">
             <label>Mot de passe</label>
-            <input type="password" name="smtp_password" value="" autocomplete="new-password" placeholder="{{ '•••••••• (inchangé)' if cabinet.smtp_password_defini else 'non défini' }}">
+            <input type="password" name="smtp_password" value="" autocomplete="new-password" spellcheck="false" autocapitalize="none"
+                   placeholder="{{ '•••••••• (inchangé)' if cabinet.smtp_password_defini else 'non défini' }}">
+            {# Montre ce qui est en train d'être tapé, pour éviter une faute de frappe ; le mot de passe enregistré, lui, n'est jamais renvoyé à la page #}
+            <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" style="width:auto"
+                   onchange="this.form.smtp_password.type = this.checked ? 'text' : 'password'"> Afficher la saisie</label>
             {% if cabinet.smtp_password_defini %}
             <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" name="smtp_password_effacer" style="width:auto"> Effacer le mot de passe enregistré</label>
             {% endif %}
@@ -257,17 +262,20 @@
         </div>
       </div>
 
+      {# Le bouton « Enregistrer » vient en premier : c'est lui que déclenche la touche Entrée dans un champ #}
       <div style="display:flex;justify-content:flex-end">
         <button type="submit" class="btn btn-success">Enregistrer les réglages d'e-mail</button>
       </div>
-    </form>
 
-    <form method="POST" action="{{ BASE }}/parametres/email-test" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
-      <div style="flex:1;min-width:220px">
-        <label style="display:block;margin-bottom:4px">Vérifier les réglages enregistrés : envoyer un message d'essai à</label>
-        <input type="text" name="a" value="{{ cabinet.email }}" required style="width:100%" placeholder="vous@exemple.tn">
+      {# Essai dans le même formulaire : ce qui vient d'être saisi (mot de passe compris) est enregistré, puis essayé #}
+      <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <div style="flex:1;min-width:220px">
+          <label style="display:block;margin-bottom:4px">Message d'essai : enregistre les réglages ci-dessus, puis envoie un message à</label>
+          <input type="text" name="essai_a" value="{{ cabinet.email }}" style="width:100%" placeholder="vous@exemple.tn"
+                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('btnEssai').click(); }">
+        </div>
+        <button type="submit" name="essai" value="1" id="btnEssai" class="btn btn-secondary">Enregistrer et envoyer un essai</button>
       </div>
-      <button type="submit" class="btn btn-secondary">Envoyer l'essai</button>
     </form>
   </div>
 </div>

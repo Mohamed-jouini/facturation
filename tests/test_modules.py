@@ -88,6 +88,50 @@ except courriel.CourrielErreur as e:
     ok = 'Connexion impossible' in str(e)
 check('envoi : serveur injoignable → message clair', ok)
 
+# ── Courriel : identification auprès du serveur d'envoi (faux serveur local qui exige un mot de passe) ──
+from outils import serveur_auth
+
+
+def essai(port, compte, mdp):
+    """Envoie un message ; renvoie None si tout va bien, sinon le message d'erreur destiné à l'utilisateur."""
+    cfg = {'host': '127.0.0.1', 'port': port, 'securite': 'aucune', 'user': compte, 'password': mdp, 'expediteur': 'f@exemple.tn'}
+    try:
+        courriel.envoyer(cfg, ['client@exemple.tn'], 'Essai', 'Bonjour')
+    except courriel.CourrielErreur as e:
+        return str(e)
+    except Exception as e:                       # toute autre erreur serait une page d'erreur pour l'utilisateur
+        return f'ERREUR INTERNE {type(e).__name__}: {e}'
+
+
+ctl, boite, port = serveur_auth('boite@exemple.tn', 'Code-Boite-2026')
+try:
+    check('identification : bon mot de passe → message envoyé', essai(port, 'boite@exemple.tn', 'Code-Boite-2026') is None and len(boite.recus) == 1,
+          (essai, boite.presentes))
+    r = essai(port, 'boite@exemple.tn', 'Mauvais-Code')
+    check("identification refusée : la réponse exacte du serveur est citée, avec le conseil utile",
+          r is not None and r.startswith("Identifiant ou mot de passe refusé par le serveur d'envoi (« 535 ") and 'pas celui de Facturna' in r
+          and 'partie avant @' in r and len(r) <= 300, r)
+    r = essai(port, 'boite@exemple.tn', 'Code-Boite-2026 ')
+    check('identification refusée : une espace en trop autour du mot de passe est signalée', r is not None and 'espace' in r, r)
+    r = essai(port, 'boite@exemple.tn', '')
+    check('identification refusée : un mot de passe absent est signalé', r is not None and "aucun mot de passe n'est enregistré" in r, r)
+finally:
+    ctl.stop()
+
+# Mot de passe accentué : autrefois une erreur interne (Python n'accepte que l'ASCII), désormais transmis en UTF-8
+for methodes, nom in (([], 'PLAIN'), (['PLAIN'], 'LOGIN')):
+    ctl, boite, port = serveur_auth('compté@exemple.tn', 'Mot-de-passé-€-ç', auth_exclude_mechanism=methodes)
+    try:
+        r = essai(port, 'compté@exemple.tn', 'Mot-de-passé-€-ç')
+        check(f'identification : mot de passe accentué accepté, envoyé en UTF-8 (méthode {nom})',
+              r is None and len(boite.recus) == 1 and boite.presentes[-1] == (nom, 'compté@exemple.tn'.encode(), 'Mot-de-passé-€-ç'.encode()),
+              (r, boite.presentes))
+        r = essai(port, 'compté@exemple.tn', 'Mot-de-passé-€-x')
+        check(f'identification : mot de passe accentué erroné → refus expliqué, sans erreur interne (méthode {nom})',
+              r is not None and r.startswith("Identifiant ou mot de passe refusé"), r)
+    finally:
+        ctl.stop()
+
 # ── Icônes de l'interface ──
 import re
 import xml.dom.minidom

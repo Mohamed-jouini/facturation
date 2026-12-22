@@ -179,14 +179,21 @@ def relances_executer():
 
 @app.route('/parametres/email-test', methods=['POST'])
 def email_test():
-    """Envoie un message d'essai pour vérifier les réglages du serveur d'envoi."""
+    """Envoie un message d'essai avec les réglages enregistrés (la page Paramètres enregistre puis essaie d'un seul
+    bouton, par /parametres/email : voir vues_base.parametres_email)."""
+    envoyer_essai(request.form.get('a', ''))
+    return go('/parametres#email')
+
+
+def envoyer_essai(texte_adresse):
+    """Message d'essai à l'adresse indiquée, avec les réglages enregistrés ; le résultat est affiché en message."""
     try:
-        a = courriel.adresses(request.form.get('a', ''), maxi=1)
+        a = courriel.adresses(texte_adresse, maxi=1)
         if not a:
             raise ValueError("Indiquez l'adresse qui doit recevoir l'essai.")
     except ValueError as e:
         flash(str(e), 'error')
-        return go('/parametres#email')
+        return
     soc = get_societe()
     objet = f"Essai d'envoi — {soc['raison_sociale'] or 'Facturna'}"
     try:
@@ -198,4 +205,3 @@ def email_test():
     else:
         _noter(None, 'test', a, objet)
         flash(f"Message d'essai envoyé à {a[0]}.", 'success')
-    return go('/parametres#email')

@@ -60,7 +60,10 @@ rapport au modèle officiel en vigueur.
 ### E-mail et relances
 
 1. **Paramètres → E-mail** : serveur d'envoi (SMTP) fourni par votre hébergeur de messagerie,
-   adresse d'expédition, puis « Envoyer l'essai ». Le mot de passe n'est jamais réaffiché.
+   identifiant et mot de passe **de la boîte mail** (pas ceux de Facturna), adresse d'expédition, puis
+   « Enregistrer et envoyer un essai » : ce qui vient d'être saisi est enregistré et essayé d'un coup.
+   Le mot de passe enregistré n'est jamais réaffiché ; « Afficher la saisie » montre celui qu'on tape.
+   Les mots de passe accentués (é, ç, €…) sont acceptés.
 2. Sur la fiche d'un document : **Envoyer** (le PDF est joint) ; l'historique des envois y figure.
 3. **Relances automatiques** : à activer dans les mêmes paramètres (délai après l'échéance,
    intervalle, nombre maximal). Le conteneur `relances` fait une passe par jour à partir de 8 h ;
@@ -403,9 +406,16 @@ gpg --decrypt facturna-AAAAMMJJ-HHMMSS.sql.gz.gpg | gunzip > facturna.sql
 - **Accès direct à la base** : `sudo docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`
   puis `\dn` pour lister les espaces, et `SET search_path TO soc_dtech;` pour voir les tables de
   la société `dtech`.
-- **Les e-mails ne partent pas** : Paramètres → E-mail → « Envoyer l'essai » affiche la raison
-  (identifiant refusé, port ou mode de sécurité, serveur injoignable). Les échecs figurent aussi
-  dans l'historique « E-mails » de chaque document.
+- **Les e-mails ne partent pas** : Paramètres → E-mail → « Enregistrer et envoyer un essai » affiche
+  la raison (identifiant refusé, port ou mode de sécurité, serveur injoignable). Les échecs figurent
+  aussi dans l'historique « E-mails » de chaque document.
+- **« Identifiant ou mot de passe refusé »** : la connexion au serveur a réussi, c'est le couple
+  identifiant / mot de passe qu'il refuse ; sa réponse exacte est citée entre guillemets. Ressaisir le
+  mot de passe de la boîte mail (« Afficher la saisie » pour vérifier la frappe) ; selon le serveur,
+  l'identifiant est l'adresse complète ou seulement la partie avant @. Sur un serveur de messagerie
+  que vous administrez (Postfix et Dovecot), son journal dit lequel des deux est faux :
+  `sudo grep -i "auth" /var/log/mail.log | tail` (« unknown user » : identifiant ; « password
+  mismatch » : mot de passe).
 - **PDF indisponible** :
   ```bash
   sudo docker compose exec app python -c "import pdf; print(len(pdf.html_vers_pdf('<p>essai</p>')), 'octets')"

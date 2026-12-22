@@ -4,7 +4,7 @@ import re
 from calendar import monthrange
 from datetime import date
 
-from flask import abort, flash, jsonify, render_template, request, send_from_directory
+from flask import abort, flash, g, jsonify, render_template, request, send_from_directory
 
 import courriel
 import fichiers
@@ -174,6 +174,14 @@ def parametres_email():
     elif f.get('smtp_password'):
         q("UPDATE societe SET smtp_password=%s WHERE id=1", (f.get('smtp_password')[:500],))
     flash("Réglages d'envoi des e-mails enregistrés.", 'success')
+    if f.get('essai'):
+        # « Enregistrer et envoyer un essai » : l'essai part avec ce qui vient d'être saisi, mot de passe compris
+        # (autrefois un formulaire à part n'essayait que les réglages déjà enregistrés, et un mot de passe tapé
+        # sans avoir d'abord cliqué « Enregistrer » était ignoré sans prévenir).
+        from vues_courriel import envoyer_essai
+        g.pop('societe', None)                   # les paramètres relus après l'enregistrement ci-dessus
+        g.pop('smtp_secret', None)
+        envoyer_essai(f.get('essai_a', ''))
     return go('/parametres#email')
 
 

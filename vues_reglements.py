@@ -8,8 +8,8 @@ import tableur
 from app import (DOC_TYPES, MODES_REGLEMENT, MODES_RETENUE, TIERS_TYPES, app, exercice_courant,
                  get_societe, go, one, q, rows, tnd, to_date, to_num)
 from montant_lettres import montant_en_lettres
-from vues_documents import (DOC_SELECT, enregistrer_reglement, load_doc, mois_de_l_annee,
-                            periode_args, sync_statut)
+from vues_documents import (DOC_SELECT, EPS, enregistrer_reglement, inserer_reglements, lignes_retenue, load_doc,
+                            mois_de_l_annee, periode_args, retenue_manquante, sync_statut)
 
 
 # ─── RÈGLEMENTS D'UN DOCUMENT ─────────────────────────────────────────────────
@@ -32,6 +32,39 @@ def reglement_ajouter(did):
           + (' Document soldé.' if apres['statut'] == 'paye' else
              f" Reste dû : {tnd(apres['reste'])} TND."), 'success')
     return go(f'/documents/{did}')
+
+
+@app.route('/documents/<int:did>/constater-retenue', methods=['POST'])
+def retenue_constater(did):
+    """Document soldé sans sa retenue à la source (taux choisi après le règlement, ou case décochée au paiement).
+
+    Le client a payé le net et retenu le reste : le dernier règlement assez grand est diminué du montant de la
+    retenue, et la retenue est enregistrée à la même date. Le total réglé ne change pas, la retenue entre dans l'état.
+    """
+    doc = load_doc(did)
+    rs, rs_tva = retenue_manquante(doc)
+    total = round(rs + rs_tva, 3)
+    if total <= EPS:
+        flash('Aucune retenue à constater sur ce document.', 'warning')
+        return go(f'/documents/{did}')
+    r = one("""SELECT * FROM reglements WHERE document_id=%s AND mode NOT IN ('retenue', 'retenue_tva')
+                 AND montant >= %s ORDER BY date_reglement DESC, id DESC LIMIT 1""", (did, total - EPS))
+    if not r:
+        flash("Aucun règlement assez grand pour en déduire la retenue : supprimez les règlements, puis ressaisissez-les "
+              "en cochant « Constater aussi la retenue à la source ».", 'error')
+        return go(f'/documents/{did}#reglements')
+    reste_du_reglement = round(r['montant'] - total, 3)
+    if reste_du_reglement > EPS:
+        q("UPDATE reglements SET montant=%s WHERE id=%s", (reste_du_reglement, r['id']))
+    else:
+        q("DELETE FROM reglements WHERE id=%s", (r['id'],))     # il ne couvrait que la retenue
+    inserer_reglements(doc, r['date_reglement'], lignes_retenue(doc, rs, rs_tva))
+    sync_statut(did)
+    mode = MODES_REGLEMENT.get(r['mode'], r['mode']).lower()
+    flash(f"Retenue constatée sur {DOC_TYPES[doc['type']]['label'].lower()} {doc['numero']} : {tnd(total)} TND, "
+          f"au {r['date_reglement'].strftime('%d/%m/%Y')}. Le règlement ({mode}) passe de {tnd(r['montant'])} à "
+          f"{tnd(max(reste_du_reglement, 0))} TND ; la retenue figure désormais dans l'état des retenues.", 'success')
+    return go(f'/documents/{did}#reglements')
 
 
 @app.route('/reglements/<int:rid>/delete', methods=['POST'])
@@ -199,6 +232,25 @@ def retenues_periode(du, au):
     return res
 
 
+def retenues_a_constater(du, au):
+    """Documents datés de la période dont la retenue prévue n'est pas (ou pas entièrement) constatée.
+
+    Ils ne comptent pas dans l'état — une retenue n'existe qu'une fois opérée, au paiement —, mais sont montrés à
+    part pour qu'aucune ne soit oubliée : soit elle suivra le prochain règlement (document non soldé), soit le
+    document a été soldé sans elle et il faut la constater depuis sa fiche.
+    """
+    out = []
+    for d in rows(DOC_SELECT + """ WHERE d.type IN ('facture', 'achat') AND d.statut <> 'annule'
+                                     AND d.date_doc BETWEEN %s AND %s ORDER BY d.date_doc, d.id""", (du, au)):
+        prevue = round(d['rs_attendue'] + d['rs_tva_attendue'], 3)
+        faite = round(d['rs_faite'] + d['rs_tva_faite'], 3)
+        if prevue - faite > EPS:
+            d.update(prevue=prevue, faite=faite, manque=round(prevue - faite, 3), soldee=d['reste'] <= EPS,
+                     operee=DOC_TYPES[d['type']]['sens'] == 'achat')
+            out.append(d)
+    return out
+
+
 def _totaux_retenues(lignes):
     return {m: round(sum(l['montant'] for l in lignes if l['mode'] == m), 3) for m in MODES_RETENUE}
 
@@ -207,6 +259,6 @@ def _totaux_retenues(lignes):
 def retenues():
     du, au = periode_args()
     res = retenues_periode(du, au)
-    return render_template('retenues.html', du=du, au=au, res=res,
+    return render_template('retenues.html', du=du, au=au, res=res, a_constater=retenues_a_constater(du, au),
                            totaux={k: _totaux_retenues(v) for k, v in res.items()},
                            mois=mois_de_l_annee(date.today().year), cabinet=get_societe())

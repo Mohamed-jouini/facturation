@@ -119,6 +119,19 @@ def sync_statut(did):
     return d
 
 
+def retenue_manquante(doc):
+    """Retenues prévues sur un document SOLDÉ et jamais constatées : (retenue à la source, retenue de TVA).
+
+    Cas typique : facture réglée en entier (« payé comptant »), puis taux de retenue choisi après coup. Rien ne reste
+    dû, donc la retenue ne peut plus suivre un règlement : elle n'apparaît pas dans l'état des retenues tant qu'elle
+    n'est pas constatée (bouton « Constater la retenue » sur la fiche du document).
+    """
+    if doc['type'] not in TYPES_STATUT or doc['statut'] == 'annule' or doc['reste'] > EPS:
+        return 0.0, 0.0
+    return (round(max(0.0, doc['rs_attendue'] - doc['rs_faite']), 3),
+            round(max(0.0, doc['rs_tva_attendue'] - doc['rs_tva_faite']), 3))
+
+
 def load_totaux(doc):
     lignes = rows("SELECT * FROM v_lignes WHERE document_id=%s ORDER BY ordre, id", (doc['id'],))
     par_taux = {}
@@ -206,10 +219,23 @@ def enregistrer_reglement(doc, montant, mode, jour, reference='', note='', avec_
         plafond = max(0.0, reste - montant)
         rs = min(round(doc['rs_restante'] * part, 3), round(plafond, 3))
         rs_tva = min(round(doc['rs_tva_restante'] * part, 3), round(max(0.0, plafond - rs), 3))
-        if rs > EPS:
-            lignes.append(('retenue', rs, '', f"Retenue à la source {nb(doc['rs_taux'])} %"))
-        if rs_tva > EPS:
-            lignes.append(('retenue_tva', rs_tva, '', f"Retenue de TVA {nb(doc['rs_tva_taux'])} %"))
+        lignes += lignes_retenue(doc, rs, rs_tva)
+    inserer_reglements(doc, jour, lignes)
+    return True, [(m, mt) for m, mt, _, _ in lignes]
+
+
+def lignes_retenue(doc, rs, rs_tva):
+    """Lignes de règlement d'une retenue (et d'une retenue de TVA), avec la note qui rappelle le taux."""
+    lignes = []
+    if rs > EPS:
+        lignes.append(('retenue', rs, '', f"Retenue à la source {nb(doc['rs_taux'])} %"))
+    if rs_tva > EPS:
+        lignes.append(('retenue_tva', rs_tva, '', f"Retenue de TVA {nb(doc['rs_tva_taux'])} %"))
+    return lignes
+
+
+def inserer_reglements(doc, jour, lignes):
+    """Enregistre des lignes de règlement [(mode, montant, référence, note)] à la date indiquée."""
     auteur = g.user['username'] if g.get('user') else 'automate'
     achat = DOC_TYPES[doc['type']]['sens'] == 'achat'
     for m, mt, ref, nt in lignes:
@@ -220,7 +246,6 @@ def enregistrer_reglement(doc, montant, mode, jour, reference='', note='', avec_
             # C'est nous qui retenons : le certificat remis au fournisseur reçoit un numéro
             q("""UPDATE reglements SET reference = 'RS-' || to_char(date_reglement, 'YYYY') || '-'
                      || lpad(id::text, 5, '0') WHERE id=%s""", (rid,))
-    return True, [(m, mt) for m, mt, _, _ in lignes]
 
 
 # ─── NUMÉROTATION ET SAISIE ───────────────────────────────────────────────────
@@ -467,7 +492,7 @@ def document_view(did):
     objet, message = modele_courriel(doc)
     return render_template('document_view.html', doc=doc, totaux=load_totaux(doc),
                            cabinet=get_societe(), origine=origine, derives=derives,
-                           reglements=reglements, pieces=pieces, envois=envois,
+                           reglements=reglements, pieces=pieces, envois=envois, manque=retenue_manquante(doc),
                            courriel_objet=objet, courriel_message=message,
                            pdf_ok=pdf.disponible(), sens=DOC_TYPES[doc['type']]['sens'])
 
@@ -501,6 +526,10 @@ def document_edit(did):
         if apres and doc_type in TYPES_STATUT and apres['reste'] < -EPS:
             flash(f"Attention : les règlements dépassent le nouveau montant de "
                   f"{tnd(-apres['reste'])} TND.", 'warning')
+        if apres and sum(retenue_manquante(apres)) > EPS:
+            # Taux de retenue choisi sur un document déjà soldé : la retenue ne suivra aucun règlement
+            flash(f"La retenue prévue ({tnd(sum(retenue_manquante(apres)))} TND) n'est pas constatée : ce document était "
+                  f"déjà soldé. Si elle a bien été retenue, cliquez « Constater la retenue » dans les règlements.", 'warning')
         flash(f"{DOC_TYPES[doc_type]['label']} {numero} mis à jour.", 'success')
         return go(f'/documents/{did}')
     lignes = rows("SELECT * FROM v_lignes WHERE document_id=%s ORDER BY ordre, id", (did,))

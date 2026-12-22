@@ -640,4 +640,60 @@ bilan = contexte(vues_courriel.executer_relances)
 check('la passe suivante termine sans doublon', (bilan['envoyees'], bilan['ignorees']) == (4, 1), bilan)
 smtp.stop()
 
+# ═══ 7. RETENUE CHOISIE APRÈS LE RÈGLEMENT : « Constater la retenue » ═══
+# Cas rencontré : facture payée comptant (1300 HT → 1547 TTC + timbre 1 = 1548), puis taux de 0,5 % choisi en la
+# modifiant. Retenue 0,5 % × 1547 = 7,735 ; mais la facture était déjà soldée, donc aucune retenue enregistrée :
+# l'état des retenues restait vide, et plus aucun règlement n'était possible pour l'y faire entrer.
+DATE_R = jour(-2)                               # « lire » (message affiché, entités HTML décodées) est défini plus haut
+r7 = creer('facture', SANS, DATE_R, [('test', 1, 1300, 19)], avec_timbre='on', paiement_comptant='especes')
+check('R7 : payée comptant sans retenue', lignes_reglement(r7) == [('especes', 1548.0)] and b.doc(r7)['statut'] == 'paye', lignes_reglement(r7))
+check("R7 : sans retenue prévue, rien n'est signalé", 'Retenue à la source non constatée' not in c.get(f'/documents/{r7}').text)
+valeurs = {'type': 'facture', 'client_id': SANS, 'exercice': AN, 'date_doc': DATE_R, 'avec_timbre': 'on', 'rs_taux': '0.5',
+           'desc_0': 'test', 'qte_0': '1', 'pu_0': '1300', 'tva_0': '19'}
+t = lire(post(c, f'/documents/{r7}/edit', valeurs))
+d = b.doc(r7)
+check('R7 modifiée : retenue prévue 7.735, document toujours soldé, avertissement donné',
+      m3(d['rs_attendue']) == 7.735 and d['statut'] == 'paye' and 'La retenue prévue (7.735 TND) n' in t and 'Constater la retenue' in t, t[:400])
+check('R7 : absente de l\'état (rien de constaté), mais montrée à part, « soldé sans la retenue »',
+      contexte(vues_reglements.retenues_periode, DATE_R, DATE_R)['subies'] == []
+      and [(x['id'], x['manque'], x['soldee']) for x in contexte(vues_reglements.retenues_a_constater, DATE_R, DATE_R)] == [(r7, 7.735, True)])
+t = c.get(f'/retenues?du={DATE_R}&au={DATE_R}').text
+check("page des retenues : section « prévues, pas encore constatées » avec le document", 'Retenues prévues, pas encore constatées' in t
+      and d['numero'] in t and 'Soldé sans la retenue' in t)
+t = c.get(f'/documents/{r7}').text
+check('fiche : retenue non constatée signalée, avec le bouton', 'Retenue à la source non constatée : 7.735 TND' in t
+      and f'action="/documents/{r7}/constater-retenue"' in t)
+t = lire(post(c, f'/documents/{r7}/constater-retenue'))
+d = b.doc(r7)
+check('« Constater la retenue » : espèces 1540.265 + retenue 7.735 au même jour, total inchangé, document soldé',
+      lignes_reglement(r7) == [('especes', 1540.265), ('retenue', 7.735)] and d['statut'] == 'paye' and abs(d['reste']) < 0.001
+      and b.rows("SELECT DISTINCT date_reglement::text j FROM reglements WHERE document_id=%s", (r7,)) == [{'j': DATE_R}]
+      and 'Retenue constatée' in t and '1 548.000 à 1 540.265' in t, (lignes_reglement(r7), t[:300]))
+res = contexte(vues_reglements.retenues_periode, DATE_R, DATE_R)
+check("R7 : la retenue entre dans l'état, à la date du règlement, et n'est plus « à constater »",
+      [(x['doc_id'], x['montant'], x['mode']) for x in res['subies']] == [(r7, 7.735, 'retenue')]
+      and contexte(vues_reglements.retenues_a_constater, DATE_R, DATE_R) == []
+      and 'Retenue à la source non constatée' not in c.get(f'/documents/{r7}').text, res['subies'])
+check('« Constater la retenue » une 2e fois : rien à faire', 'Aucune retenue à constater' in lire(post(c, f'/documents/{r7}/constater-retenue'))
+      and len(lignes_reglement(r7)) == 2)
+# Achat soldé puis taux choisi : c'est nous qui retenons → la retenue reçoit son n° de certificat
+a7 = creer('achat', BETA, DATE_R, [('Câbles', 1, 1000, 19)], numero='FB-777', paiement_comptant='virement')
+post(c, f'/documents/{a7}/edit', {'type': 'achat', 'client_id': BETA, 'exercice': AN, 'date_doc': DATE_R, 'numero': 'FB-777', 'rs_taux': '1',
+                                  'desc_0': 'Câbles', 'qte_0': '1', 'pu_0': '1000', 'tva_0': '19'})
+post(c, f'/documents/{a7}/constater-retenue')
+ret = b.one("SELECT montant, reference FROM reglements WHERE document_id=%s AND mode='retenue'", (a7,))
+check('achat : retenue opérée constatée (11.900) avec son n° de certificat', ret is not None and m3(ret['montant']) == 11.9
+      and ret['reference'].startswith('RS-') and lignes_reglement(a7)[0] == ('virement', 1178.1), (ret, lignes_reglement(a7)))
+# Facture réglée par petits montants, tous plus petits que la retenue : on ne bricole rien, on explique
+p7 = creer('facture', SANS, DATE_R, [('Petits règlements', 1, 10, 0)])
+regler(p7, 4, 'especes', DATE_R)
+regler(p7, 6, 'especes', DATE_R)
+b.sql("UPDATE documents SET rs_taux = 70 WHERE id=%s", (p7,))      # retenue 7 : plus grande que chaque règlement (4 et 6)
+t = lire(post(c, f'/documents/{p7}/constater-retenue'))
+check('aucun règlement assez grand : refus expliqué, rien de modifié', 'Aucun règlement assez grand' in t
+      and lignes_reglement(p7) == [('especes', 4.0), ('especes', 6.0)], (t[:200], lignes_reglement(p7)))
+lec7 = b.client('lina', 'Lecture-Code-11')
+post(lec7, f'/documents/{r7}/constater-retenue')
+check('lecture seule : « Constater la retenue » refusé', len(lignes_reglement(r7)) == 2)
+
 b.fin()

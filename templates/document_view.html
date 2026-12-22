@@ -25,6 +25,9 @@
   .reg-form label { font-size:11px; display:block; margin-bottom:4px; }
   .reg-form input, .reg-form select { width:100%; }
   .solde { padding:14px 20px; font-variant-numeric:tabular-nums; }
+  .alerte-retenue { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin:0 20px 16px;
+                    padding:12px 14px; border:1px solid #E8D5AB; border-radius:10px; background:#F6EBD3; color:#5E4716; font-size:12.5px; line-height:1.5; }
+  .alerte-retenue > div { flex:1 1 320px; min-width:0; }
   .piece { display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid var(--line); font-size:13px; }
   .piece .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .boite form { display:flex; flex-direction:column; gap:8px; }
@@ -269,6 +272,22 @@
         <div class="total-row info" style="border-bottom:0"><span>dont retenue à la source attendue {{ (doc.rs_restante + doc.rs_tva_restante)|tnd }} — argent à {{ 'encaisser' if vente else 'verser' }}</span><span>{{ doc.net_restant|tnd }}</span></div>
         {% endif %}
       </div>
+      {% set manque_total = manque[0] + manque[1] %}
+      {% if manque_total > 0.0005 %}
+      {# Document soldé sans sa retenue (taux choisi après le règlement) : elle n'est pas dans l'état des retenues #}
+      <div class="alerte-retenue">
+        <div><strong>Retenue à la source non constatée : {{ manque_total|tnd }} TND.</strong>
+          Ce document a été soldé sans elle (par exemple payé comptant, puis taux de retenue choisi ensuite) : elle ne figure donc pas
+          dans l'état des retenues. Si {{ 'votre client l\'a bien retenue' if vente else 'vous l\'avez bien retenue' }},
+          « Constater la retenue » diminue le dernier règlement de {{ manque_total|tnd }} TND et l'enregistre à sa date.</div>
+        {% if not lecture_seule %}
+        <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/constater-retenue"
+              onsubmit="return confirm('Constater la retenue de {{ manque_total|tnd }} TND ? Le dernier règlement sera diminué d\'autant.')">
+          <button type="submit" class="btn btn-warning btn-sm">Constater la retenue</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
       {% if doc.statut == 'en_cours' and doc.reste > 0.0005 and not lecture_seule %}
       <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/reglements" class="reg-form">
         <div><label>Date</label><input type="date" name="date_reglement" value="{{ today }}" required></div>

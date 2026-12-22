@@ -51,7 +51,12 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
 - **Achats** : la retenue reçoit un numéro de certificat (`RS-2026-00012`) et le bouton
   « Certificat » imprime le document à remettre au fournisseur.
 - **Déclarations → Retenues à la source** : par période, les retenues opérées (à reverser) et
-  subies (à déduire), à la date du règlement.
+  subies (à déduire), à la date du règlement. Les documents de la période dont la retenue prévue
+  n'est pas encore constatée sont listés à part, sous l'état, pour qu'aucune ne soit oubliée.
+- **Facture soldée sans sa retenue** (payée comptant, puis taux de retenue choisi après coup, ou
+  case décochée au paiement) : sa fiche le signale. Le bouton « Constater la retenue » diminue le
+  dernier règlement du montant de la retenue et enregistre celle-ci à la même date ; le total réglé
+  ne change pas et la retenue entre dans l'état.
 
 Les taux proposés et l'inclusion du timbre dans la base se règlent dans Paramètres. Ils dépendent
 des lois de finances : **faites-les valider par votre comptable**, de même que le certificat par

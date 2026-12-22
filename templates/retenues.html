@@ -85,8 +85,42 @@
 </div>
 {% endfor %}
 
+{# Retenues prévues sur les documents de la période mais pas encore constatées : hors de l'état (et de son impression),
+   montrées pour qu'aucune ne soit oubliée #}
+{% if a_constater %}
+<div class="card no-print" style="border-color:#E8D5AB">
+  <div class="card-header">
+    <h2>Retenues prévues, pas encore constatées — hors de l'état ci-dessus</h2>
+  </div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Document</th><th>Tiers</th><th>Date</th><th>Sens</th><th class="num">Prévue</th><th class="num">Constatée</th>
+        <th class="num">À constater</th><th>Situation</th><th></th></tr></thead>
+      <tbody>
+        {% for d in a_constater %}
+        <tr>
+          <td><a href="{{ BASE }}/documents/{{ d.id }}#reglements"><strong>{{ d.numero }}</strong></a></td>
+          <td>{{ d.client_nom or '—' }}</td>
+          <td>{{ d.date_doc|date_fr }}</td>
+          <td>{{ 'Opérée (fournisseur)' if d.operee else 'Subie (client)' }}</td>
+          <td class="num">{{ d.prevue|tnd }}</td>
+          <td class="num">{{ d.faite|tnd }}</td>
+          <td class="num" style="font-weight:700">{{ d.manque|tnd }}</td>
+          <td>{% if d.soldee %}<span class="badge badge-en_cours">Soldé sans la retenue</span>{% else %}<span class="muted">Suivra le prochain règlement</span>{% endif %}</td>
+          <td class="actions"><a href="{{ BASE }}/documents/{{ d.id }}#reglements" class="btn btn-secondary btn-sm">{{ 'Constater' if d.soldee else 'Ouvrir' }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <p class="muted" style="font-size:12px">
-  Une retenue est comptée à la date de son règlement (c'est au paiement qu'elle est opérée), pas à la date de la facture.
+  Une retenue est comptée à la date de son règlement (c'est au paiement qu'elle est opérée), pas à la date de la facture :
+  elle entre dans cet état quand elle est enregistrée avec le règlement (case « Constater aussi la retenue à la source »).
+  Un document soldé sans sa retenue — par exemple payé comptant, puis taux de retenue choisi ensuite — se corrige depuis sa fiche,
+  bouton « Constater la retenue ».
   Cet état est une aide à la déclaration : taux, seuils et cas d'exonération restent à valider avec votre comptable.
 </p>
 {% endblock %}

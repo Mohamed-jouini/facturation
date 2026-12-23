@@ -39,8 +39,12 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   alors soldée et n'apparaît pas dans l'échéancier, qui ne montre que ce qui reste dû. Quand il est
   vide, l'échéancier dit combien de factures sont soldées (dont « payées comptant ») et mène à elles ;
   si un client n'a pas encore payé, supprimer le règlement sur la fiche de la facture la fait revenir.
-- Une facture qui porte des règlements ne peut être ni supprimée ni annulée : supprimez d'abord
-  les règlements, ou créez un avoir.
+- Une facture qui porte des règlements se supprime directement avec la corbeille de sa fiche : une
+  confirmation annonce le nombre et le montant des règlements, qui sont effacés avec elle (la ligne
+  du journal de sécurité en garde la trace). Une facture verrouillée ne se supprime jamais. Elle ne
+  peut pas être annulée tant qu'elle porte des règlements : supprimez-les d'abord, ou créez un avoir.
+  Pour une facture réellement remise au client, l'avoir reste la bonne solution : la numérotation
+  reste continue.
 
 ### Retenue à la source
 

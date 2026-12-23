@@ -4,6 +4,7 @@ Les montants attendus sont calculés à la main dans les commentaires.
 Les dates sont relatives à aujourd'hui : la suite reste valable n'importe quel jour.
 """
 import email
+import json
 import email.policy
 import io
 import os
@@ -224,13 +225,34 @@ check('liste des clients : solde de Gamma 1 456.000', '1 456.000' in t and 'RS 1
 post(c, f'/documents/{e2}/delete')
 check('document avec règlement non supprimable', b.doc(e2) is not None)
 r = post(c, f'/documents/{e2}/annuler', {'annuler': '1'})
-check('document avec règlement non annulable', b.doc(e2)['statut'] == 'en_cours' and 'porte des règlements' in message(c, r))
+t = message(c, r)
+check('document avec règlement non annulable', b.doc(e2)['statut'] == 'en_cours' and 'Annulation impossible' in t
+      and t[t.find('Annulation impossible'):].split('</div>')[0].count('règlement') >= 1, t[t.find('Annulation'):][:200])
 rg = b.one("SELECT id FROM reglements WHERE document_id=%s", (e2,))['id']
 post(c, f'/reglements/{rg}/delete')
 check('règlement supprimé : la facture redevient entièrement due', m3(b.doc(e2)['reste']) == 120.0)
 regler(e2, 20, 'especes', jour(-3))
-post(c, f'/documents/{f1}/delete')
-check('facture soldée par règlements non supprimable', b.doc(f1) is not None)
+r = post(c, f'/documents/{f1}/delete')
+t = message(c, r).replace('&#39;', "'")
+check('facture réglée : suppression sans confirmation des règlements refusée, avec le chemin à suivre', b.doc(f1) is not None
+      and 'porte 2 règlements (2 381.000 TND)' in t and 'corbeille en haut de la fiche' in t, t[t.find('impossible'):][:300])
+r = post(c, f'/documents/{f1}/annuler', {'annuler': '1'})
+t = message(c, r).replace('&#39;', "'")
+check("annulation refusée tant que les règlements existent, avec l'explication", b.doc(f1)['statut'] == 'paye'
+      and 'Annulation impossible' in t and 'porte 2 règlements' in t and 'avoir' in t)
+t = c.get(f'/documents/{f1}').text
+# Les messages sont écrits en JSON dans la page (accents et apostrophes en \uXXXX) : on les décode pour les lire
+confirmation = json.loads(re.search(r'return confirm\((".*?")\);', t).group(1))
+check('fiche : la corbeille demande de confirmer la suppression AVEC les 2 règlements, chiffrés',
+      'name="avec_reglements" value="1"' in t and 'return supprimerAvecReglements();' in t
+      and confirmation.startswith(f"Supprimer définitivement la facture {b.doc(f1)['numero']} et ses 2 règlements (2 381.000 TND) ?\n\n"
+                                  "Les paiements enregistrés seront effacés eux aussi. Cette action ne peut pas être annulée."), confirmation)
+alerte = json.loads(re.search(r'alert\((".*?")\);', t).group(1))
+check("fiche : « Annuler » explique pourquoi c'est impossible, sans rien envoyer", 'annulationImpossible(); return false;' in t
+      and alerte.startswith("Ce document porte 2 règlements (2 381.000 TND) : il ne peut pas être annulé tant qu'ils existent."), alerte)
+t = c.get(f'/documents/{e3}').text
+check('fiche sans règlement : suppression et annulation habituelles, avec confirmation', 'supprimerAvecReglements' not in t
+      and 'avec_reglements' not in t and "return confirm('Supprimer définitivement ce document" in t)
 
 # Paiement comptant à la saisie : 1000 HT → 1190 ; retenue 1 % = 11,900 → 1178,100 versés
 a2 = creer('achat', BETA, jour(0), [('Câbles', 1, 1000, 19)], numero='FB-101', rs_taux='1', paiement_comptant='especes')
@@ -703,5 +725,25 @@ check('aucun règlement assez grand : refus expliqué, rien de modifié', 'Aucun
 lec7 = b.client('lina', 'Lecture-Code-11')
 post(lec7, f'/documents/{r7}/constater-retenue')
 check('lecture seule : « Constater la retenue » refusé', len(lignes_reglement(r7)) == 2)
+
+
+# ═══ 8. SUPPRIMER UN DOCUMENT RÉGLÉ, AVEC SES RÈGLEMENTS ═══
+# 100 HT + TVA 19 + timbre 1 = 120 ; retenue 1,5 % × 119 = 1,785 → espèces 118,215 + retenue 1,785
+s8 = creer('facture', SANS, jour(-1), [('À supprimer', 1, 100, 19)], avec_timbre='on', rs_taux='1.5', paiement_comptant='especes')
+numero8 = b.doc(s8)['numero']
+check('S8 : payée comptant, retenue comprise (2 règlements)', lignes_reglement(s8) == [('especes', 118.215), ('retenue', 1.785)], lignes_reglement(s8))
+t = lire(post(c, f'/documents/{s8}/delete', {'avec_reglements': '1'}))
+check('corbeille confirmée : le document part avec ses règlements', b.one("SELECT COUNT(*) n FROM documents WHERE id=%s", (s8,))['n'] == 0
+      and b.one("SELECT COUNT(*) n FROM reglements WHERE document_id=%s", (s8,))['n'] == 0
+      and f'Facture {numero8} supprimé avec 2 règlements (120.000 TND).' in t, t[t.find('Facture'):][:200])
+check('la suppression et ses règlements sont notés dans le journal de sécurité',
+      b.one("SELECT COUNT(*) n FROM journal WHERE detail LIKE %s", (f'%{numero8} supprimé avec 2 règlements (120.000 TND)%',))['n'] == 1)
+v8 = creer('facture', SANS, jour(-1), [('Verrouillée', 1, 100, 19)], paiement_comptant='virement')
+post(c, f'/documents/{v8}/verrouiller', {'verrouille': '1'})
+t = lire(post(c, f'/documents/{v8}/delete', {'avec_reglements': '1'}))
+check('document verrouillé : jamais supprimé, même avec ses règlements', b.doc(v8) is not None and len(lignes_reglement(v8)) == 1 and 'verrouillé' in t)
+post(c, f'/documents/{v8}/verrouiller', {'verrouille': '0'})
+post(lec7, f'/documents/{v8}/delete', {'avec_reglements': '1'})
+check('lecture seule : suppression refusée', b.doc(v8) is not None and len(lignes_reglement(v8)) == 1)
 
 b.fin()

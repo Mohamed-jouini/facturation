@@ -536,6 +536,12 @@ def document_edit(did):
     return _render_doc_form(doc, lignes, doc_type, doc['exercice'], doc['numero'])
 
 
+def _les_reglements(doc):
+    """« 1 règlement (1 548.000 TND) » / « 2 règlements (1 548.000 TND) » : ce qui empêche de supprimer ou d'annuler."""
+    n = one("SELECT COUNT(*) AS n FROM reglements WHERE document_id=%s", (doc['id'],))['n']
+    return f"{n} règlement{'s' if n > 1 else ''} ({tnd(doc['regle'])} TND)"
+
+
 @app.route('/documents/<int:did>/delete', methods=['POST'])
 def document_delete(did):
     doc = load_doc(did)
@@ -543,14 +549,22 @@ def document_delete(did):
     if doc['verrouille']:
         flash('Ce document est verrouillé et ne peut pas être supprimé.', 'error')
         return go(f'/documents/{did}')
+    avec = ''
     if doc['regle'] > EPS:
-        flash(f"Suppression impossible : {label} {doc['numero']} porte des règlements. "
-              "Supprimez-les d'abord.", 'error')
-        return go(f'/documents/{did}')
+        # Les règlements (l'argent reçu ou versé) partent avec le document, mais seulement si la confirmation qui les
+        # annonce a été acceptée sur la fiche (champ avec_reglements) : jamais par un envoi qui ne les aurait pas montrés.
+        if request.form.get('avec_reglements') != '1':
+            flash(f"Suppression impossible : {label.lower()} {doc['numero']} porte {_les_reglements(doc)}. "
+                  "Utilisez la corbeille en haut de la fiche : elle propose de supprimer le document avec ses règlements.",
+                  'error')
+            return go(f'/documents/{did}')
+        avec = f" avec {_les_reglements(doc)}"
+        q("DELETE FROM reglements WHERE document_id=%s", (did,))
     q("DELETE FROM documents WHERE id=%s", (did,))
     if doc['origine_id'] and doc['type'] in ('avoir', 'avoir_achat'):
         sync_statut(doc['origine_id'])
-    flash(f"{label} {doc['numero']} supprimé.", 'warning')
+    # Le message est aussi la ligne du journal de sécurité (voir app.auditer) : il garde la trace des règlements effacés
+    flash(f"{label} {doc['numero']} supprimé{avec}.", 'warning')
     return go(f"/documents?type={doc['type']}")
 
 
@@ -573,8 +587,8 @@ def document_annuler(did):
         abort(400)
     if request.form.get('annuler') == '1':
         if doc['regle'] > EPS:
-            flash(f"{label} {doc['numero']} porte des règlements : supprimez-les ou créez un avoir.",
-                  'error')
+            flash(f"Annulation impossible : {label.lower()} {doc['numero']} porte {_les_reglements(doc)}. "
+                  "Supprimez-les d'abord dans « Règlements », plus bas sur cette fiche, ou créez un avoir.", 'error')
         else:
             q("UPDATE documents SET statut='annule', updated_at=now() WHERE id=%s", (did,))
             flash(f"{label} {doc['numero']} annulé.", 'warning')

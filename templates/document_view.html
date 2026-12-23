@@ -114,16 +114,41 @@
         <button type="submit" class="btn btn-secondary">Réactiver</button>
       {% else %}
         <input type="hidden" name="annuler" value="1">
-        <button type="submit" class="btn btn-danger" onclick="return confirm('Annuler ce document ? Il sortira de la TVA et des impayés.')">Annuler</button>
+        <button type="submit" class="btn btn-danger"
+                onclick="{% if doc.regle > 0.0005 %}annulationImpossible(); return false;{% else %}return confirm('Annuler ce document ? Il sortira de la TVA et des impayés.');{% endif %}">Annuler</button>
       {% endif %}
     </form>
     {% endif %}
 
     {% if not doc.verrouille %}
     <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/delete" style="display:inline"
-          onsubmit="return confirm('Supprimer définitivement ce document{% if pieces %} et ses pièces jointes{% endif %} ?')">
+          onsubmit="{% if doc.regle > 0.0005 %}return supprimerAvecReglements();{% else %}return confirm('Supprimer définitivement ce document{% if pieces %} et ses pièces jointes{% endif %} ?');{% endif %}">
+      {# Document réglé : la corbeille le supprime avec ses règlements, une fois la confirmation qui les énumère acceptée #}
+      {% if doc.regle > 0.0005 %}<input type="hidden" name="avec_reglements" value="1">{% endif %}
       <button type="submit" class="btn btn-danger" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
     </form>
+    {% endif %}
+    {% if doc.regle > 0.0005 %}
+    <script>
+      {% set n = reglements|length %}
+      {% set les_reglements = n ~ (" règlement (" if n == 1 else " règlements (") ~ (doc.regle|tnd) ~ " TND)" %}
+      // Suppression d'un document réglé : l'argent enregistré part avec lui, d'où une confirmation qui le dit en clair
+      function supprimerAvecReglements() {
+        return confirm({{ ("Supprimer définitivement la " ~ dt.label|lower ~ " " ~ doc.numero ~ " et ses " ~ les_reglements ~ " ?\n\n"
+          ~ ("Le paiement enregistré sera effacé lui aussi" if n == 1 else "Les paiements enregistrés seront effacés eux aussi")
+          ~ (", ainsi que les pièces jointes" if pieces else "") ~ ". Cette action ne peut pas être annulée.\n\n"
+          ~ "Pour une facture réellement remise au client, préférez un avoir : la numérotation reste continue.")|tojson }});
+      }
+      // Annulation : un document annulé ne peut pas garder de règlements. On l'explique et on amène l'écran aux règlements.
+      function annulationImpossible() {
+        alert({{ ("Ce document porte " ~ les_reglements ~ " : il ne peut pas être annulé tant "
+          ~ ("qu'il existe" if n == 1 else "qu'ils existent") ~ ".\n\nSupprimez d'abord "
+          ~ ("le règlement (corbeille sur sa ligne" if n == 1 else "les règlements (corbeille sur chaque ligne") ~ ", dans « Règlements » ci-dessous), "
+          ~ "créez un avoir, ou supprimez le document entier avec la corbeille du haut.")|tojson }});
+        var zone = document.getElementById('reglements');
+        if (zone) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      }
+    </script>
     {% endif %}
     {% endif %}
   </div>

@@ -47,7 +47,7 @@
     <a href="{{ BASE }}/documents?type={{ doc.type }}" class="btn btn-secondary btn-sm">← {{ dt.pluriel }}</a>
     <h2>{{ dt.label }} {{ doc.numero }}</h2>
     <span class="badge badge-{{ e[0] }}">{{ e[1] }}</span>
-    {% if doc.verrouille %}<span class="badge badge-en_cours">{{ ico('cadenas') }} Verrouillé</span>{% endif %}
+    {% if doc.verrouille %}<span class="badge badge-en_cours"{% if not is_admin %} title="Seul un administrateur peut le déverrouiller"{% endif %}>{{ ico('cadenas') }} Verrouillé</span>{% endif %}
   </div>
   <div class="actions">
     {% if emis %}
@@ -95,11 +95,15 @@
     {% endfor %}
     {% endif %}
 
-    {% if doc.type == 'facture' %}
+    {# Verrouiller : tout le monde ; déverrouiller : administrateurs seulement (contrôlé aussi par le serveur) #}
+    {% if doc.type == 'facture' and (is_admin or not doc.verrouille) %}
     <form method="POST" action="{{ BASE }}/documents/{{ doc.id }}/verrouiller" style="display:inline">
       {% if doc.verrouille %}
         <input type="hidden" name="verrouille" value="0">
-        <button type="submit" class="btn btn-secondary">{{ ico('cadenas_ouvert') }} Déverrouiller</button>
+        {# Attribut entre apostrophes : tojson y code les apostrophes, le texte ne peut pas en sortir #}
+        <button type="submit" class="btn btn-secondary"
+                onclick='return confirm({{ ("Déverrouiller la facture " ~ doc.numero ~ " ?\n\nElle pourra de nouveau être modifiée et supprimée. "
+                  ~ "Pour corriger une facture déjà remise au client, préférez un avoir.")|tojson }})'>{{ ico('cadenas_ouvert') }} Déverrouiller</button>
       {% else %}
         <input type="hidden" name="verrouille" value="1">
         <button type="submit" class="btn btn-secondary" onclick="return confirm('Verrouiller ? La facture ne pourra plus être modifiée ni supprimée.')">{{ ico('cadenas') }} Verrouiller</button>

@@ -746,4 +746,47 @@ post(c, f'/documents/{v8}/verrouiller', {'verrouille': '0'})
 post(lec7, f'/documents/{v8}/delete', {'avec_reglements': '1'})
 check('lecture seule : suppression refusée', b.doc(v8) is not None and len(lignes_reglement(v8)) == 1)
 
+
+# ═══ 9. VERROUILLAGE : TOUT LE MONDE VERROUILLE, SEUL UN ADMINISTRATEUR DÉVERROUILLE ═══
+def journalise(action, qui, texte):
+    return b.one("SELECT COUNT(*) n FROM journal WHERE action=%s AND username=%s AND detail LIKE %s", (action, qui, f'%{texte}%'))['n']
+
+
+usr9 = b.client('sami', 'Saisie-Code-22')                # compte « utilisateur » (non administrateur)
+v9 = creer('facture', SANS, jour(-1), [('À valider', 1, 100, 19)])
+numero9 = b.doc(v9)['numero']
+t = html.unescape(message(usr9, post(usr9, f'/documents/{v9}/verrouiller', {'verrouille': '1'})))
+check('utilisateur : verrouille une facture', b.doc(v9)['verrouille'] and f'{numero9} verrouillé — plus de modification possible.' in t, t[:300])
+check("utilisateur : la fiche verrouillée ne propose ni « Déverrouiller », ni « Modifier », ni la corbeille",
+      'Verrouillé</span>' in t and 'Seul un administrateur peut le déverrouiller' in t and 'name="verrouille" value="0"' not in t
+      and 'Déverrouiller</button>' not in t and f'/documents/{v9}/edit"' not in t and f'/documents/{v9}/delete"' not in t)
+t = html.unescape(message(usr9, post(usr9, f'/documents/{v9}/verrouiller', {'verrouille': '0'})))
+attendu = f'Seul un administrateur peut déverrouiller {numero9}. Pour corriger une facture déjà remise au client, faites un avoir.'
+check('utilisateur : « Déverrouiller » envoyé quand même → refusé, expliqué, la facture reste verrouillée',
+      b.doc(v9)['verrouille'] and attendu in t, t[t.find('Seul'):][:300])
+check('la tentative est notée « Refus » dans le journal de sécurité, au nom du compte', journalise('Refus', 'sami', attendu) == 1)
+post(usr9, f'/documents/{v9}/edit', {'type': 'facture', 'client_id': SANS, 'exercice': AN, 'date_doc': jour(-1),
+                                     'desc_0': 'À valider', 'qte_0': '1', 'pu_0': '999', 'tva_0': '19'})
+check('utilisateur : la facture verrouillée reste non modifiable', m3(b.doc(v9)['total_ht']) == 100)
+t = c.get(f'/documents/{v9}').text
+trouve = re.search(r"onclick='return confirm\((\".*?\")\)'", t)
+confirmation = json.loads(trouve.group(1)) if trouve else ''
+check('administrateur : « Déverrouiller » proposé, avec une confirmation qui dit ce que cela rouvre',
+      'name="verrouille" value="0"' in t and 'Seul un administrateur peut le déverrouiller' not in t
+      and confirmation == f"Déverrouiller la facture {numero9} ?\n\nElle pourra de nouveau être modifiée et supprimée. "
+                          "Pour corriger une facture déjà remise au client, préférez un avoir.", confirmation)
+t = lire(post(c, f'/documents/{v9}/verrouiller', {'verrouille': '0'}))
+check('administrateur : facture déverrouillée, de nouveau modifiable', not b.doc(v9)['verrouille']
+      and f'{numero9} déverrouillé : il peut de nouveau être modifié et supprimé.' in t and f'/documents/{v9}/edit"' in t, t[:300])
+check("le déverrouillage est noté « Modification » dans le journal, au nom de l'administrateur",
+      journalise('Modification', 'admin', f'{numero9} déverrouillé') == 1)
+post(c, f'/documents/{v9}/verrouiller', {'verrouille': '0'})
+check('« Déverrouiller » renvoyé (double clic) : rien ne change, rien de plus au journal',
+      not b.doc(v9)['verrouille'] and journalise('Modification', 'admin', f'{numero9} déverrouillé') == 1)
+post(lec7, f'/documents/{v9}/verrouiller', {'verrouille': '1'})
+check('lecture seule : ne verrouille pas', not b.doc(v9)['verrouille'])
+t = c.get('/utilisateurs').text
+check('page des utilisateurs : le rôle administrateur annonce le déverrouillage des factures',
+      'y compris paramètres, utilisateurs et déverrouillage des factures' in html.unescape(t))
+
 b.fin()

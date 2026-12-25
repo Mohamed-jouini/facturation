@@ -19,7 +19,7 @@ numérotation, ses utilisateurs) ; l'hébergeur les crée et les suit depuis une
 | **TVA** | État par période : TVA collectée et déductible par taux (0, 7, 13, 19 %), TVA à payer ou crédit, droit de timbre, journaux des ventes et des achats imprimables |
 | **Exports** | Journaux des ventes et des achats, état de TVA, règlements, retenues, échéancier : en Excel (.xlsx) ou CSV |
 | **E-mail** | Envoi d'un document en PDF depuis sa fiche, **relances automatiques** des factures en retard |
-| **Utilisateurs** | Dans chaque société : plusieurs comptes avec 3 rôles : administrateur (tout), utilisateur (ventes, achats, tiers, TVA), lecture seule (consultation et impression). Gestion dans le menu **Utilisateurs** (administrateurs de la société) ; chacun change son mot de passe dans **Mon compte** |
+| **Utilisateurs** | Dans chaque société : plusieurs comptes avec 3 rôles : administrateur (tout, dont le déverrouillage des factures), utilisateur (ventes, achats, tiers, TVA), lecture seule (consultation et impression). Gestion dans le menu **Utilisateurs** (administrateurs de la société) ; chacun change son mot de passe dans **Mon compte** |
 | **Téléphone** | Tous les écrans s'adaptent au téléphone et à la tablette : menu coulissant, listes en fiches, saisie d'une facture au doigt ; le site s'ajoute à l'écran d'accueil comme une application (voir « Sur téléphone ») |
 | **Divers** | Tableau de bord, exercices comptables, paramètres société (logo, RIB, préfixes) |
 
@@ -45,6 +45,17 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   peut pas être annulée tant qu'elle porte des règlements : supprimez-les d'abord, ou créez un avoir.
   Pour une facture réellement remise au client, l'avoir reste la bonne solution : la numérotation
   reste continue.
+
+### Verrouiller une facture
+
+- Le bouton **« Verrouiller »** de la fiche valide une facture : elle ne peut plus être modifiée
+  ni supprimée, et un cadenas la signale dans la liste. Les règlements et les avoirs restent
+  possibles.
+- Tout utilisateur peut verrouiller ; **seul un administrateur peut déverrouiller**, après une
+  confirmation. Les autres comptes ne voient pas le bouton, et une tentative est refusée par le
+  serveur. Le journal de sécurité note la tentative refusée comme le déverrouillage, avec le nom
+  du compte.
+- Pour corriger une facture verrouillée déjà remise au client, faites un avoir.
 
 ### Retenue à la source
 

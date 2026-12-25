@@ -880,7 +880,7 @@ PF_LIBRES = {'pf_logout', 'pf_compte', 'pf_mot_de_passe'}
 COOKIE_SOCIETE = 'facturna_societe'      # dernier code société saisi, proposé à la connexion suivante
 MARQUE_PLATEFORME = '*'                  # repère des tentatives de connexion à la console
 ROLES = {
-    'admin':       'Administrateur — tout, y compris paramètres et utilisateurs',
+    'admin':       'Administrateur — tout, y compris paramètres, utilisateurs et déverrouillage des factures',
     'utilisateur': 'Utilisateur — ventes, achats, clients, fournisseurs, TVA',
     'lecture':     'Lecture seule — consultation et impression uniquement',
 }

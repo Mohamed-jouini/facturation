@@ -572,9 +572,19 @@ def document_delete(did):
 def document_verrouiller(did):
     doc = load_doc(did)
     verrou = request.form.get('verrouille') == '1'
+    if verrou == bool(doc['verrouille']):           # double clic, ou page restée ouverte : rien à changer
+        return go(f'/documents/{did}')
+    # Tout le monde peut verrouiller (valider) ; déverrouiller rouvre la modification et la suppression d'un document
+    # validé : réservé aux administrateurs. Les messages sont aussi les lignes du journal de sécurité (app.auditer),
+    # au nom du compte : « Refus » pour la tentative, « Modification » pour le déverrouillage.
+    if not verrou and g.user['role'] != 'admin':
+        flash(f"Seul un administrateur peut déverrouiller {doc['numero']}. "
+              "Pour corriger une facture déjà remise au client, faites un avoir.", 'error')
+        return go(f'/documents/{did}')
     q("UPDATE documents SET verrouille=%s, updated_at=now() WHERE id=%s", (verrou, did))
     flash(f"{doc['numero']} verrouillé — plus de modification possible." if verrou
-          else f"{doc['numero']} déverrouillé.", 'success' if verrou else 'warning')
+          else f"{doc['numero']} déverrouillé : il peut de nouveau être modifié et supprimé.",
+          'success' if verrou else 'warning')
     return go(f'/documents/{did}')
 
 

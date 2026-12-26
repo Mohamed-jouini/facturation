@@ -549,7 +549,8 @@ check('facture envoyée : PDF joint et nommé', len(pj) == 1 and pj[0].get_conte
 lecteur = PdfReader(io.BytesIO(pdf_e1))
 texte = lecteur.pages[0].extract_text()
 boite_page = lecteur.pages[0].mediabox
-check('PDF : une page A4', len(lecteur.pages) == 1 and abs(float(boite_page.width) - 595.3) < 1.5 and abs(float(boite_page.height) - 841.9) < 1.5, (len(lecteur.pages), boite_page))
+check('PDF : une page A4, à la taille exacte (210 × 297 mm, soit 595,276 × 841,89 points)',
+      len(lecteur.pages) == 1 and abs(float(boite_page.width) - 595.276) < 0.01 and abs(float(boite_page.height) - 841.89) < 0.01, (len(lecteur.pages), boite_page))
 check('PDF : contenu de la facture', b.doc(e1)['numero'] in texte and 'Client Gamma' in texte and '191.000' in texte and 'Ancienne prestation' in texte, texte[:300])
 check('envoi noté sur la fiche et dans le journal', 'gamma@exemple.tn' in c.get(f'/documents/{e1}').text and b.one("SELECT COUNT(*) n FROM envois WHERE document_id=%s AND ok", (e1,))['n'] == 1
       and b.one("SELECT COUNT(*) n FROM journal WHERE action='E-mail'")['n'] == 1)
@@ -584,11 +585,94 @@ lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{f6}/fichier.pdf').data))
 texte = lecteur.pages[0].extract_text()
 check('PDF : 6 lignes, 2 taux de TVA, retenue et notes sur une seule page', len(lecteur.pages) == 1, len(lecteur.pages))
 check('PDF : retenue et montant en lettres présents', 'Retenue à la source 1.5 %' in texte and 'après retenue' in texte and 'dinars' in texte, texte[-400:])
+pages_f6 = list(lecteur.pages)
 f30 = creer('facture', ALPHA, jour(0), [(f'Ligne {i + 1}', 1, 10, 19) for i in range(30)], avec_timbre='on')
 lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{f30}/fichier.pdf').data))
 texte = '\n'.join(pg.extract_text() for pg in lecteur.pages)
 check('PDF : 30 lignes sur deux pages, aucune ligne perdue', len(lecteur.pages) == 2 and all(f'Ligne {i + 1}\n' in texte or f'Ligne {i + 1} ' in texte for i in range(30)), len(lecteur.pages))
-for x in (f6, f30):
+pages_f30 = list(lecteur.pages)
+
+# ── Feuille A4 exacte : 210 × 297 mm, habillée d'un bord à l'autre, sur chaque page ──
+from outils import bande_pdf, taille_pdf, textes_pdf  # noqa: E402
+OLIVE_PDF, CREME_PDF = (58, 64, 48), (248, 242, 233)
+ZONE_PIED = (266.2, 283)          # entre la fin permise du contenu et les textes du pied de page : rien ne doit s'y écrire
+
+
+def exacte(page):
+    largeur, hauteur = taille_pdf(page)
+    return abs(largeur - 210) < 0.005 and abs(hauteur - 297) < 0.005
+
+
+def habillee(page, premiere):
+    """Fond crème sur toute la feuille ; olive du pied de page jusqu'au bord bas et aux deux côtés ;
+    olive de l'en-tête depuis le bord haut, sur la première page seulement."""
+    fond, pied, tete = bande_pdf(page, CREME_PDF), bande_pdf(page, OLIVE_PDF, haut_mini=250), bande_pdf(page, OLIVE_PDF, haut_maxi=1)
+    return bool(fond and fond[0] <= 0.01 and fond[1] <= 0.01 and fond[2] >= 210 and fond[3] >= 297
+                and pied and pied[0] <= 0.01 and 265 < pied[1] < 272 and pied[2] >= 210 and pied[3] >= 297
+                and ((tete and tete[0] <= 0.01 and tete[1] <= 0.01 and tete[2] >= 210) if premiere else tete is None))
+
+
+def ecrits(page):
+    """Textes d'une page : {texte sans espaces : hauteur de sa ligne, en mm depuis le haut de la feuille}."""
+    return {t.replace(' ', ''): y for t, x, y in textes_pdf(page)}
+
+
+def pied_present(page):
+    e = ecrits(page)
+    return e.get('+21671000000', 0) > ZONE_PIED[1] and not any(ZONE_PIED[0] < y < ZONE_PIED[1] for y in e.values())
+
+
+toutes = [(p, i == 0) for pages in (pages_f6, pages_f30) for i, p in enumerate(pages)]
+check('feuille A4 : chaque page mesure exactement 210 × 297 mm', all(exacte(p) for p, _ in toutes), [taille_pdf(p) for p, _ in toutes])
+check("feuille A4 : chaque page est habillée jusqu'aux bords — fond crème partout, en-tête olive dès le haut de la première page, "
+      'pied olive jusqu\'au bas de toutes', all(habillee(p, premiere) for p, premiere in toutes),
+      [(bande_pdf(p, OLIVE_PDF, haut_maxi=1), bande_pdf(p, OLIVE_PDF, haut_mini=250)) for p, _ in toutes])
+check('feuille A4 : le pied de page figure en bas de chaque page, et rien ne s\'écrit sur sa place',
+      all(pied_present(p) for p, _ in toutes), [sorted(ecrits(p).values())[-4:] for p, _ in toutes])
+e2 = ecrits(pages_f30[1])
+check('longue facture : la page 2 reprend les titres du tableau sous une marge, et la fin du document reste groupée',
+      'DÉSIGNATION' in e2 and 12 < min(e2.values()) < 25 and 'NETÀPAYER' in e2 and 'CACHETETSIGNATURE' in e2
+      and 'NETÀPAYER' not in ecrits(pages_f30[0]), (min(e2.values()), sorted(e2)[:6]))
+pas_normal = ecrits(pages_f30[0])['Ligne2'] - ecrits(pages_f30[0])['Ligne1']
+# 13 lignes : trop pour la mise en page normale, mais le document est resserré juste ce qu'il faut pour une seule feuille
+f13 = creer('facture', ALPHA, jour(0), [(f'Ligne {i + 1}', 1, 10, 19) for i in range(13)], avec_timbre='on')
+lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{f13}/fichier.pdf').data))
+e = ecrits(lecteur.pages[0])
+pas_serre = e.get('Ligne2', 0) - e.get('Ligne1', 0)
+check('13 lignes : une seule feuille A4, lignes resserrées, tout le document au-dessus du pied de page',
+      len(lecteur.pages) == 1 and exacte(lecteur.pages[0]) and habillee(lecteur.pages[0], True) and pied_present(lecteur.pages[0])
+      and 5.5 < pas_serre <= pas_normal and all(f'Ligne{i + 1}' in e for i in range(13)) and 'CACHETETSIGNATURE' in e,
+      (len(lecteur.pages), pas_serre, pas_normal))
+print(f'   (hauteur d\'une ligne : {pas_normal:.2f} mm en temps normal, {pas_serre:.2f} mm pour 13 lignes)')
+# De longues notes : la fin du document ne tient plus sous le tableau. Elle passe entière à la page suivante, sans titres de tableau.
+fnotes = creer('facture', ALPHA, jour(0), [(f'Ligne {i + 1}', 1, 10, 19) for i in range(10)], avec_timbre='on',
+               notes='\n'.join(f'Condition particulière numéro {i + 1}' for i in range(25)))
+lecteur = PdfReader(io.BytesIO(c.get(f'/documents/{fnotes}/fichier.pdf').data))
+e1p, e2p = (ecrits(lecteur.pages[0]), ecrits(lecteur.pages[1])) if len(lecteur.pages) == 2 else ({}, {})
+check('fin de document trop haute : elle passe entière à la page 2, sous 10 mm de marge ; les deux pages sont des feuilles A4 habillées',
+      len(lecteur.pages) == 2 and all(exacte(p) and pied_present(p) for p in lecteur.pages)
+      and habillee(lecteur.pages[0], True) and habillee(lecteur.pages[1], False)
+      and 'Ligne10' in e1p and 'NETÀPAYER' not in e1p and 'DÉSIGNATION' not in e2p
+      and all(k in e2p for k in ('NETÀPAYER', 'CACHETETSIGNATURE', 'Conditionparticulièrenuméro25')) and 11 < min(e2p.values()) < 17,
+      (len(lecteur.pages), e2p and min(e2p.values()), sorted(e2p)[:5]))
+# Le fichier PDF n'exécute qu'un script : celui qui resserre le document. Son empreinte figure dans la règle de sécurité de la page.
+import base64, hashlib  # noqa: E402,E401
+import vues_documents  # noqa: E402
+fscript = creer('facture', ALPHA, jour(0), [('Câble </script><script>document.title = "pirate"</script>', 1, 10, 19)])
+page_pdf = contexte(lambda: vues_documents.render_template('document_pdf.html', pour_pdf=True, logo_src='',
+                                                           **vues_documents._impression(vues_documents.load_doc(fscript))))
+scripts = re.findall(r'<script[^>]*>(.*?)</script>', page_pdf, re.S)
+regle = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page_pdf)
+check('fichier PDF : un seul script, celui de la mise en page, admis par son empreinte ; une désignation ne peut pas en ajouter',
+      len(scripts) == 1 and '--serre' in scripts[0] and regle is not None
+      and regle.group(1) == "script-src 'sha256-%s'; object-src 'none'" % base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode()
+      and '&lt;/script&gt;&lt;script&gt;document.title' in page_pdf and '794px 1123px' in page_pdf,
+      (len(scripts), regle and regle.group(1)))
+page_ecran = c.get(f'/documents/{fscript}/pdf').text
+check("page d'impression à l'écran : même script, feuille déclarée au format A4, sans règle de sécurité propre",
+      re.findall(r'<script[^>]*>(.*?)</script>', page_ecran, re.S) == scripts and '@page { size: A4; margin: 0; }' in page_ecran
+      and 'Content-Security-Policy' not in page_ecran and 'class="note-pages no-print"' in page_ecran)
+for x in (f6, f30, f13, fnotes, fscript):
     post(c, f'/documents/{x}/annuler', {'annuler': '1'})          # hors du périmètre des relances testées plus bas
 r = post(c, f'/documents/{bcf}/envoyer', {'a': 'beta@exemple.tn'})
 env, msg = boite.dernier()

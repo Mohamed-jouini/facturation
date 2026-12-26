@@ -139,6 +139,27 @@ sa place, et Paramètres le signale : il suffit de réimporter le fichier. Un PN
 donne le meilleur résultat ; une image à fond plein (photo) sort dans son cadre. « Retirer le logo »
 revient au nom de la société.
 
+### Format des documents : la feuille A4
+
+Devis, bons, factures et avoirs sont mis en page pour une feuille **A4 de 210 × 297 mm**, sans
+marge : l'en-tête part du bord haut du papier, le pied de page touche le bord bas.
+
+- **Fichier PDF** (bouton PDF, envoi par e-mail, relances) : chaque page mesure exactement
+  210 × 297 mm. Chromium écrit de lui-même 209,89 × 297,01 mm ; `pdf.py` remet la taille exacte.
+- **Une seule feuille tant que c'est possible** : jusqu'à 8 lignes environ, la mise en page est
+  normale. Un document un peu plus long (9 à 13 lignes) est **resserré juste ce qu'il faut** — lignes
+  du tableau moins hautes, espaces réduits — pour tenir sur une feuille. Le nombre exact dépend
+  des désignations (une désignation sur plusieurs lignes compte pour autant), de l'adresse du client,
+  du nombre de taux de TVA et des notes.
+- **Au-delà, plusieurs feuilles**, toutes complètes : le pied de page (téléphone, e-mail, adresse)
+  est en bas de **chaque** page, les titres du tableau sont repris en haut de la suivante, et les
+  totaux, le montant en lettres, la signature et la mention restent **ensemble** sur la même page.
+  À l'écran, la feuille est montrée d'un seul tenant et un mot le signale sous « Imprimer ».
+- **Imprimer depuis l'écran** : dans la fenêtre d'impression du navigateur, garder le papier **A4**
+  et l'échelle à **100 %** (« Taille réelle », pas « Ajuster à la page »). Une imprimante de bureau
+  ne peut pas imprimer les 3 à 5 derniers millimètres du papier : un fin liseré blanc autour de la
+  feuille est normal, sauf avec une imprimante réglée en « sans marge ».
+
 ### Sur téléphone
 
 Rien à installer : on ouvre la même adresse dans le navigateur du téléphone, avec les mêmes
@@ -473,6 +494,7 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
 | Les couleurs, le menu latéral, l'allure générale | `templates/base.html` : les couleurs sont les variables en tête du bloc `<style>` (`--olive`, `--gold`, `--bg`, `--card`…) ; changer une valeur change tous les écrans |
 | L'habillage de la facture imprimée | `templates/document_pdf.html` : mêmes couleurs que les écrans, mais notées dans ce fichier (variable `--olive` en tête du bloc `<style>`, et la même valeur dans les deux dessins de vague) |
+| La mise en page sur la feuille A4 | `templates/document_pdf.html`, en tête du bloc `<style>` : hauteur du pied de page (`--pied`), place gardée pour lui en bas de chaque page (`--bas`), marge en haut des pages suivantes (`--haut`). Ce qui se resserre pour tenir sur une feuille s'écrit `calc(… - var(--serre) * …)` dans la règle concernée : le second nombre est ce qu'on accepte de retirer. Après un changement, `python tests/lancer.py fonctions` et `ecran` vérifient la feuille au dixième de millimètre |
 | Le recadrage et le passage en clair du logo d'une société | `logo.py` (au démarrage et pour un envoi brut, fichiers PNG) et le script de `templates/parametres.html` (à l'import, dans le navigateur) : gardez les deux d'accord |
 | Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` (onglet du navigateur), `icone-192.png` et `icone-512.png` (icône d'application). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom et de la même taille. Deux autres sont **pleins**, sans transparence, pour l'écran d'accueil des téléphones : `icone-apple.png` (180 × 180, iPhone) et `icone-pleine-512.png` (Android, symbole dans les 60 % du centre car le téléphone découpe les bords). À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
 | Le nom, les couleurs ou les icônes de l'application installée sur un téléphone | `static/manifest.json` |
@@ -521,7 +543,7 @@ relances.py          service de relances automatiques, société par société
 icones.py            icônes au trait de l'interface (une seule famille, sans emoji ni fichier externe)
 logo.py              logo d'une société : recadré et passé en clair pour les documents, version des e-mails (PNG, sans bibliothèque d'images)
 tableur.py           fichiers Excel et CSV
-pdf.py               HTML → PDF avec Chromium
+pdf.py               HTML → PDF avec Chromium, pages A4 remises à 210 × 297 mm exactement
 courriel.py          envoi SMTP, modèles de messages, signature (version HTML avec le logo)
 fichiers.py          contrôle des fichiers envoyés
 montant_lettres.py   montants en lettres

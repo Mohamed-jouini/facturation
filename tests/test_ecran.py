@@ -113,6 +113,10 @@ for client, urls in ((c, SOCIETE), (pf, CONSOLE), (anonyme, CONNEXION)):
         pages[u] = integrer_logo(r.text)
 check(f'les {len(pages)} écrans répondent', illisibles == [], illisibles)
 IMPRIME = integrer_logo(c.get(f'/documents/{FA}/pdf').text)        # la facture telle qu'on l'imprime (feuille A4)
+# Deux autres factures, créées après la lecture des écrans (elles n'y figurent donc pas) : 12 lignes, à resserrer
+# pour tenir sur une feuille, et 40 lignes, qui en demandent plusieurs
+IMPRIME_12, IMPRIME_40 = (integrer_logo(c.get('/documents/%d/pdf' % creer(
+    'facture', CLINIQUE, jour(-2), [(f'Prestation numéro {i + 1}', 1, 100, 19) for i in range(n)], avec_timbre='on')).text) for n in (12, 40))
 # En plus grand, un échantillon suffit : la mise en page ne dépend plus de l'écran
 GRANDS = ['/', '/documents?type=facture', f'/documents/{FA}', '/documents/new?type=facture', '/clients', '/tva', '/parametres', '/utilisateurs',
           '/compte', '/plateforme', '/plateforme/societes/test', '/login']
@@ -285,9 +289,26 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
   noter(r);
 })();</script>"""
 
+# La feuille telle que l'écran la montre, en millimètres : sa taille, le pied de page par rapport à son bord bas, la
+# hauteur du corps (marge du haut, contenu, place du pied), le resserrement choisi par le script de la page (--serre),
+# la hauteur d'une ligne du tableau, l'espace entre la fin du document et le pied, et ce que l'écran dit du nombre de pages.
+FEUILLE = r"""
+  function mesurerFeuille() {
+    var d = document, mm = 96 / 25.4, f = d.querySelector('.page').getBoundingClientRect(), pied = d.querySelector('.pied').getBoundingClientRect();
+    var a = function (v) { return Math.round(v / mm * 100) / 100; }, lignes = d.querySelectorAll('.lignes tbody tr');
+    return { taille: [a(f.width), a(f.height)], piedSousLeBord: a(f.bottom - pied.bottom), piedHauteur: a(pied.height),
+             corps: a(d.querySelector('.corps').getBoundingClientRect().height),
+             serre: parseFloat(getComputedStyle(d.querySelector('.page')).getPropertyValue('--serre')),
+             ligne: a(lignes[0].getBoundingClientRect().height), lignes: lignes.length,
+             finAvantPied: a(pied.top - d.querySelector('.cloture').getBoundingClientRect().bottom),
+             classes: d.documentElement.className, note: getComputedStyle(d.querySelector('.note-pages')).display };
+  }
+"""
+FEUILLE_ESSAI = '<script>(function () {' + RELEVE + FEUILLE + ' setTimeout(function () { noter(mesurerFeuille()); }, 400); })();</script>'
+
 # Facture imprimable : le logo seul dans l'en-tête, toujours à la même place (80 × 24 mm, à 17 mm du bord), et de même
 # en bas de page (40 × 9 mm au plus, dans le coin droit) ; les plages sombres en olive.
-IMPRESSION = '<script>(function () {' + RELEVE + r"""
+IMPRESSION = '<script>(function () {' + RELEVE + FEUILLE + r"""
   setTimeout(function () {
     var d = document, img = d.querySelector('.marque img'), z = img.getBoundingClientRect(), mm = 96 / 25.4;
     var feuille = d.querySelector('.page').getBoundingClientRect(), s = getComputedStyle(img);
@@ -304,7 +325,7 @@ IMPRESSION = '<script>(function () {' + RELEVE + r"""
                     getComputedStyle(d.querySelector('.totaux .net')).backgroundColor, getComputedStyle(d.querySelector('.titre')).color,
                     getComputedStyle(d.querySelector('.btn-print')).backgroundColor],
             vagues: [d.querySelector('.tete svg path:last-of-type').getAttribute('fill'), d.querySelector('.pied > svg path:last-of-type').getAttribute('fill')],
-            identite: d.querySelector('.gauche .kv').textContent.replace(/\s+/g, ' ').trim().slice(0, 60) });
+            identite: d.querySelector('.gauche .kv').textContent.replace(/\s+/g, ' ').trim().slice(0, 60), feuille: mesurerFeuille() });
   }, 400);
 })();</script>"""
 
@@ -353,7 +374,8 @@ PNG_ESSAI = '<script>(async function () {' + RELEVE + (r"""
 ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?type=facture'], LIGNE, 380, 560),
           'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
           'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
-          'imprime': (IMPRIME, IMPRESSION, 900, 700), 'png': (pages['/compte'], PNG_ESSAI, 380, 200)}
+          'imprime': (IMPRIME, IMPRESSION, 900, 700), 'feuille 12': (IMPRIME_12, FEUILLE_ESSAI, 900, 700),
+          'feuille 40': (IMPRIME_40, FEUILLE_ESSAI, 900, 700), 'png': (pages['/compte'], PNG_ESSAI, 380, 200)}
 
 
 # ═══ Une seule page, ouverte une seule fois par le navigateur ═══
@@ -546,6 +568,21 @@ check('document imprimé : le nom de la société reste écrit en toutes lettres
       e.get('identite', '').startswith('Raison sociale') and 'Société Tunisienne de Distribution' in e.get('identite', ''), e.get('identite'))
 check("document imprimé : l'olive du logiciel remplace le noir (titres du tableau, net à payer, titre, vagues, bouton)",
       e.get('olive') == [OLIVE] * 4 and e.get('vagues') == ['#3A4030', '#3A4030'], (e.get('olive'), e.get('vagues')))
+# Feuille A4 : 210 × 297 mm exactement, le pied de page posé sur le bord bas
+feu = e.get('feuille') or {}
+check("feuille à l'écran : exactement 210 × 297 mm, pied de page de 28 mm posé sur son bord bas ; une facture courte garde sa mise en page normale",
+      feu.get('taille') == [210, 297] and feu.get('piedSousLeBord') == 0 and feu.get('piedHauteur') == 28 and feu.get('serre') == 0
+      and feu.get('classes') == 'une-page' and feu.get('note') == 'none' and feu.get('finAvantPied', 0) >= 3, feu)
+f12 = mesures.get('essai|feuille 12') or {}
+check("12 lignes : resserrées juste ce qu'il faut pour tenir sur une feuille de 210 × 297 mm, la fin du document à 3 mm au moins du pied de page",
+      f12.get('taille') == [210, 297] and f12.get('piedSousLeBord') == 0 and f12.get('lignes') == 12 and 0 < f12.get('serre', 0) <= 1
+      and 294 < f12.get('corps', 0) <= 296 and 6 < f12.get('ligne', 0) < 8.9 and f12.get('finAvantPied', 0) >= 3
+      and f12.get('classes') == 'une-page' and f12.get('note') == 'none', f12)
+f40 = mesures.get('essai|feuille 40') or {}
+check("40 lignes : plusieurs feuilles — la mise en page reste normale, et l'écran le dit sous le bouton Imprimer",
+      f40.get('lignes') == 40 and f40.get('serre') == 0 and f40.get('ligne', 0) >= 8.9 and f40.get('taille', [0, 0])[0] == 210
+      and f40.get('taille', [0, 0])[1] > 400 and f40.get('piedSousLeBord') == 0 and f40.get('classes') == 'plusieurs-pages'
+      and f40.get('note') == 'block', f40)
 sans_noir = [f for f in ('document_pdf.html', 'certificat.html', 'parametres.html')
              if '#151413' in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'templates', f), encoding='utf-8').read()]
 check("documents : plus aucune trace de l'ancien noir dans les gabarits", sans_noir == [], sans_noir)

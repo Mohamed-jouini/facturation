@@ -30,7 +30,21 @@ box = r.pages[0].mediabox
 texte = r.pages[0].extract_text()
 check('PDF : en-tête %PDF', data[:5] == b'%PDF-')
 check('PDF : une seule page', len(r.pages) == 1, len(r.pages))
-check('PDF : format A4 (595 x 842 pt)', abs(float(box.width) - 595.3) < 1.5 and abs(float(box.height) - 841.9) < 1.5, (box.width, box.height))
+check('PDF : format A4 exact (210 × 297 mm, soit 595,276 × 841,89 points)',
+      abs(float(box.width) - 595.276) < 0.01 and abs(float(box.height) - 841.89) < 0.01, (box.width, box.height))
+# Le navigateur écrit 594,96 × 841,92 points ; pdf.py réécrit cette taille sur place, sans décaler la suite du fichier
+adresses = int(data[data.rindex(b'startxref') + 9:data.rindex(b'%%EOF')].strip())
+check('PDF : taille réécrite sur place — la table des adresses du fichier est toujours où le fichier le dit',
+      data[adresses:adresses + 4] == b'xref' and b'/MediaBox [0 0 595.276 841.89 ' in data, data[adresses:adresses + 20])
+brut = b'%PDF-1.4\n3 0 obj\n<</Type /Page\n/MediaBox [0 0 594.95996 841.91998]\n/Parent 2 0 R>>\nendobj\n'
+exact = pdf.format_exact(brut)
+check('PDF : la feuille arrondie par le navigateur retrouve 210 × 297 mm, sans changer la longueur du fichier ; refaite, la correction ne change plus rien',
+      b'/MediaBox [0 0 595.276 841.89     ]' in exact and len(exact) == len(brut) and pdf.format_exact(exact) == exact, exact)
+courtes = pdf.format_exact(b'<</MediaBox [0 0 595.92 841.92]>> <</MediaBox [0 0 596 842]>> <</MediaBox [0 0 595 842]>>')
+check('PDF : une taille écrite plus court est remplacée par la plus précise qui tient à sa place',
+      courtes == b'<</MediaBox [0 0 595.28 841.89]>> <</MediaBox [0 0 595 842]>> <</MediaBox [0 0 595 842]>>', courtes)
+autres = b'<</MediaBox [0 0 612 792]>> <</MediaBox [0 0 419.52 595.2]>> <</MediaBox [0 0 841.89 595.276]>>'
+check("PDF : une page d'un autre format (Letter, A5, A4 couché) n'est pas touchée", pdf.format_exact(autres) == autres)
 check('PDF : texte accentué présent', 'Facture d' in texte and 'éàç' in texte, texte[:80])
 check('PDF : aucun script exécuté', 'SCRIPT EXECUTE' not in texte)
 check('PDF : ni en-tête ni pied du navigateur', 'file://' not in texte and 'document.html' not in texte, texte[-120:])

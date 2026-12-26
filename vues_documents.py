@@ -4,6 +4,7 @@ Calculs (totaux, retenue à la source, reste dû), saisie, chaîne des documents
 impression, PDF et pièces jointes.
 """
 import base64
+import hashlib
 import io
 import os
 import re
@@ -653,6 +654,15 @@ def document_transformer(did, cible):
 
 
 # ─── IMPRESSION ET PDF ────────────────────────────────────────────────────────
+def empreinte_script(texte):
+    """Empreinte d'un script, pour la règle de sécurité d'une page : seul ce texte-là peut s'y exécuter.
+    Dans le fichier PDF, c'est le petit script qui resserre un document pour qu'il tienne sur une feuille."""
+    return 'sha256-' + base64.b64encode(hashlib.sha256(str(texte).encode('utf-8')).digest()).decode('ascii')
+
+
+app.add_template_filter(empreinte_script, 'empreinte')
+
+
 def _impression(doc, sans_prix=None):
     if sans_prix is None:
         sans_prix = doc['type'] == 'livraison'

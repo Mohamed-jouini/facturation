@@ -19,16 +19,40 @@
 {% set echeance = doc.date_echeance or (doc.echeance_eff if doc.type == 'facture' else none) %}
 {% set avec_remise = not sans_prix and totaux.lignes|selectattr('remise')|list|length > 0 %}
 {% set nb_col = 3 if sans_prix else (7 if avec_remise else 6) %}
+{#- Tenir sur une feuille. Un document un peu trop long pour une page (9 à 13 lignes environ) est resserré juste ce
+    qu'il faut : --serre va de 0 (mise en page normale) à 1 (lignes et espaces au plus serré), et les règles de style
+    en déduisent leurs marges. Le script mesure le corps (marge du haut, contenu, place du pied de page) aux deux
+    extrêmes ; entre les deux, la hauteur varie en ligne droite. Si même serré le document dépasse une page, il
+    garde sa mise en page normale et s'étend sur plusieurs feuilles. Limite : 296 mm, soit 1 mm de sûreté.
+    Le script note enfin, sur la balise de la page entière, si le document tient sur une feuille (classe « une-page » :
+    voir le débord du pied de page) ou non (« plusieurs-pages » : l'écran le signale sous le bouton Imprimer).
+    Ce texte est le seul script admis dans le fichier PDF (son empreinte figure dans la règle de sécurité ci-dessous) :
+    ne rien y écrire qui dépende du document. -#}
+{% set ajustement %}
+(function () {
+  var page = document.querySelector('.page'), corps = page.querySelector('.corps');
+  function hauteur(serre) { page.style.setProperty('--serre', serre); return corps.getBoundingClientRect().height; }
+  var limite = page.getBoundingClientRect().width / 210 * 296, h = hauteur(0);
+  if (h > limite) {
+    var serree = hauteur(1);
+    h = hauteur(serree > limite ? 0 : Math.min(1, Math.ceil((h - limite) / (h - serree) * 100 + 1) / 100));
+  }
+  document.documentElement.classList.add(h <= limite ? 'une-page' : 'plusieurs-pages');
+})();
+{% endset %}
 <!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
 {#- Téléphone : la feuille A4 (794 px) est montrée en entier, réduite à la largeur de l'écran ; sans effet à l'impression -#}
 <meta name="viewport" content="width=840">
-{% if pour_pdf|default(false) %}<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'">{% endif %}
+{% if pour_pdf|default(false) %}<meta http-equiv="Content-Security-Policy" content="script-src '{{ ajustement|empreinte }}'; object-src 'none'">{% endif %}
 <title>{{ L.titre }} {{ doc.numero }}</title>
 <style>
-  @page { size: A4; margin: 0; }
+  /* Feuille A4, 210 × 297 mm, sans marge : l'habillage va jusqu'aux quatre bords du papier.
+     Pour le fichier PDF, la feuille est comptée en points entiers d'écran (794 × 1123, soit 0,1 mm de plus que le format A4) :
+     le navigateur découpe alors ses pages sans chevauchement, et pdf.py ramène chaque page à 210 × 297 mm exactement. */
+  @page { size: {{ '794px 1123px' if pour_pdf|default(false) else 'A4' }}; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
     /* Mêmes couleurs que les écrans du logiciel : olive profond, or, crème. L'olive (#3A4030) sert aux grandes plages
@@ -38,24 +62,60 @@
     --serif: "Cormorant Garamond", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
     --sans: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
     --mx: 17mm;                                   /* marge latérale */
+    --pied: 28mm;                                 /* hauteur du pied de page */
+    --bas: 31mm;                                  /* place gardée en bas de chaque page : le pied, et 3 mm d'air au-dessus */
+    --haut: 10mm;                                 /* marge en haut des pages qui suivent la première */
   }
   html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: var(--sans); font-size: 10.5pt; color: var(--encre); background: #D9D4CB; }
 
-  .page { width: 210mm; min-height: 296mm; margin: 10mm auto; background: var(--creme); display: flex; flex-direction: column;
-          position: relative; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
-  @media print { body { background: var(--creme); } .page { margin: 0; box-shadow: none; overflow: visible; } .no-print { display: none !important; } }
+  /* À l'écran : une feuille de 210 × 297 mm, le pied de page posé sur son bord bas. Un document plus long allonge la feuille. */
+  .page { width: 210mm; min-height: 297mm; margin: 10mm auto; background: var(--creme); position: relative; overflow: hidden;
+          box-shadow: 0 10px 40px rgba(0,0,0,.25); --serre: 0; }
+  /* Sur le papier et dans le PDF : le fond crème couvre chaque feuille en entier, et le pied de page est fixé au bord
+     bas de chaque feuille (un bloc « fixed » est répété sur toutes les pages), comme le filigrane en son milieu.
+     Rien ne dépend donc de la hauteur du contenu : chaque page est habillée d'un bord à l'autre, sans page en trop. */
+  @media print {
+    body { background: var(--creme); }
+    .page { margin: 0; min-height: 0; box-shadow: none; overflow: visible; }
+    .pied, .filigrane { position: fixed !important; }
+    .no-print { display: none !important; }
+  }
 
   .btn-print { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 100; background: var(--olive); color: var(--or-clair);
                border: 1px solid var(--or); padding: 10px 20px; border-radius: 8px; cursor: pointer; font: 600 13px var(--sans); }
+  /* À l'écran, un long document est montré d'un seul tenant ; ce mot prévient qu'il sortira sur plusieurs feuilles */
+  .note-pages { display: none; position: fixed; top: 62px; inset-inline-end: 14px; z-index: 100; max-width: 46mm; background: var(--creme);
+                color: var(--olive); border: 1px solid var(--or); border-radius: 8px; padding: 8px 12px; font: 12px/1.45 var(--sans); }
+  .plusieurs-pages .note-pages { display: block; }
   /* Téléphone : la page étant réduite, le bouton devient une grande barre au-dessus de la feuille (jamais imprimée) */
   @media screen and (max-device-width: 600px) {
     .btn-print { position: static; display: block; width: 210mm; margin: 10mm auto 0; padding: 26px; border-radius: 14px; font-size: 30px; }
+    .note-pages { position: static; width: 210mm; max-width: none; margin: 4mm auto 0; padding: 18px 26px; border-radius: 14px; font-size: 26px; }
     .page { margin-top: 6mm; }
   }
 
-  /* ── En-tête : olive, vague dorée ── */
-  .tete { position: relative; height: 50mm; flex: none; }
+  /* ── Corps : une table à une seule case, pour ses deux marges. Quand un document passe d'une page à l'autre, le
+     navigateur répète en haut et en bas de chaque page le groupe d'en-tête et le groupe de pied d'une table : ici deux
+     blocs vides, qui gardent 10 mm en haut des pages suivantes et, en bas de toutes, la place du pied de page. ── */
+  .corps { display: table; table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; }
+  .marge { display: table-header-group; break-inside: avoid; }
+  .marge.bas { display: table-footer-group; }
+  .marge div { display: table-cell; height: var(--haut); break-inside: avoid; }
+  .marge.bas div { height: var(--bas); }
+  .contenu { display: table-cell; vertical-align: top; }
+
+  /* ── En-tête : olive, vague dorée. Sur la première page, il recouvre la marge du haut. ── */
+  .tete { position: relative; height: 50mm; margin-top: calc(-1 * var(--haut)); }
+  /* Les deux vagues (en-tête et pied) sont dessinées un peu au-delà de leur cadre, vers le haut, la droite et le bas :
+     le navigateur arrondit la feuille au point près, et sans ce débord il resterait un filet crème au bord du papier.
+     Le débord du bas (1 mm) est coupé, sauf quand on imprime depuis l'écran un document d'une seule page (classe posée
+     par le script du début) : avec la feuille « A4 », le navigateur arrête le pied 0,2 mm avant le bord du papier, mais
+     fait aussi se chevaucher ses pages d'un demi-point — sur plusieurs pages, le débord reparaîtrait en haut de la suivante.
+     Le fichier PDF n'en a pas besoin : sa feuille en points entiers place le pied exactement au bord. */
+  .tete svg, .pied > svg { overflow: visible; }
+  .pied > svg { clip-path: inset(-10mm -10mm 0 0); }
+  {% if not pour_pdf|default(false) %}.une-page .pied > svg { clip-path: none; }{% endif %}
   .tete svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .marque { position: absolute; top: 9mm; inset-inline-start: var(--mx); max-width: 92mm; color: var(--or-clair); }
   /* Le logo occupe toujours la même place (80 × 24 mm au plus), calé à gauche : une petite image est agrandie, une grande réduite */
@@ -65,10 +125,10 @@
   .titre { position: absolute; bottom: 3mm; inset-inline-end: var(--mx); font-size: 22pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
            color: var(--olive); }
 
-  .corps { padding: 0 var(--mx); flex: 1; display: flex; flex-direction: column; }
+  .interieur { padding: 0 var(--mx); }
 
   /* ── Destinataire + références ── */
-  .haut { display: flex; justify-content: space-between; gap: 12mm; margin-top: 4mm; }
+  .haut { display: flex; justify-content: space-between; gap: 12mm; margin-top: calc(4mm - var(--serre) * 1mm); }
   .eti { font-size: 8.5pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--or-fonce); margin-bottom: 2mm; }
   .client { max-width: 95mm; line-height: 1.65; font-size: 10pt; color: #37332E; }
   .client b { display: block; font-size: 12pt; color: var(--encre); margin-bottom: .5mm; }
@@ -81,13 +141,13 @@
   /* ── Lignes ── */
   .lignes { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 1mm; font-size: 10pt; }
   .lignes thead { display: table-header-group; } .lignes tfoot { display: table-footer-group; }
-  .lignes .esp th, .lignes .esp td { height: 5mm; padding: 0; background: none; border: 0; }   /* marge répétée à chaque page */
+  .lignes .esp th, .lignes .esp td { height: calc(5mm - var(--serre) * 2mm); padding: 0; background: none; border: 0; }   /* espace répété à chaque page */
   .lignes thead tr:not(.esp) th { background: var(--olive); color: var(--or-clair); font-size: 8.5pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
                    padding: 2.8mm 4mm; text-align: end; white-space: nowrap; }
   .lignes thead tr:not(.esp) th:first-child { border-start-start-radius: 2.5mm; text-align: start; }
   .lignes thead tr:not(.esp) th:last-child { border-start-end-radius: 2.5mm; }
   .lignes thead tr:not(.esp) th.g, .lignes tbody td.g { text-align: start; } .lignes thead tr:not(.esp) th.c, .lignes tbody td.c { text-align: center; }
-  .lignes tbody td { padding: 2.1mm 4mm; text-align: end; vertical-align: top; border-bottom: 1px solid var(--trait); border-inline-end: 1px solid var(--trait);
+  .lignes tbody td { padding: calc(2.1mm - var(--serre) * 1.3mm) 4mm; text-align: end; vertical-align: top; border-bottom: 1px solid var(--trait); border-inline-end: 1px solid var(--trait);
                      font-variant-numeric: tabular-nums; white-space: nowrap; background: rgba(255,255,255,.3); }
   .lignes tbody td:first-child { border-inline-start: 1px solid var(--or); font-weight: 700; text-align: start; }
   .lignes tbody td:last-child { border-inline-end: 1px solid var(--or); }
@@ -97,7 +157,8 @@
   .lignes tbody td.g { white-space: pre-line; overflow-wrap: anywhere; text-align: start; }
   .lignes tr { break-inside: avoid; }
 
-  /* ── Bas : paiement + totaux ── */
+  /* ── Fin du document : paiement, totaux, signature et mention restent ensemble sur la même page ── */
+  .cloture { break-inside: avoid; }
   .bas { display: flex; justify-content: space-between; gap: 10mm; margin-top: 2mm; break-inside: avoid; }
   .gauche { flex: 1; min-width: 0; font-size: 9.5pt; line-height: 1.7; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 0 4mm; color: #37332E; }
@@ -110,9 +171,9 @@
   .retenue { margin-top: 2mm; padding: 0 5mm; font-size: 8.5pt; color: var(--gris); font-variant-numeric: tabular-nums; }
   .retenue div { display: flex; justify-content: space-between; gap: 4mm; padding: .6mm 0; }
   .retenue .fort { color: var(--encre); font-weight: 700; border-top: 1px solid var(--trait); margin-top: .8mm; padding-top: 1.2mm; }
-  .signatures { display: flex; justify-content: space-between; gap: 14mm; margin-top: 8mm; }
+  .signatures { display: flex; justify-content: space-between; gap: 14mm; margin-top: calc(8mm - var(--serre) * 3mm); }
   .signatures .signature { margin: 0; flex: 1; width: auto; }
-  .signatures .cadre { height: 26mm; }
+  .signatures .cadre { height: calc(26mm - var(--serre) * 8mm); }
   .totaux .l { display: flex; justify-content: space-between; gap: 4mm; padding: 1.5mm 5mm; font-size: 9.5pt; font-variant-numeric: tabular-nums; }
   .totaux .l:first-child { padding-top: 3.2mm; } .totaux .l.fin { padding-bottom: 3.2mm; }
   .totaux .l span:first-child { font-weight: 700; font-size: 8.5pt; letter-spacing: .06em; text-transform: uppercase; }
@@ -123,13 +184,13 @@
 
   .lettres { margin-top: 4mm; font-size: 9.5pt; break-inside: avoid; }
   .lettres b { font-family: var(--serif); font-size: 12pt; font-weight: 600; color: var(--encre); line-height: 1.3; display: block; }
-  .signature { margin-top: 3mm; margin-inline-start: auto; width: 78mm; text-align: center; break-inside: avoid; }
-  .signature .cadre { height: 11mm; border-bottom: 1px solid var(--or); }
+  .signature { margin-top: calc(3mm - var(--serre) * 1mm); margin-inline-start: auto; width: 78mm; text-align: center; break-inside: avoid; }
+  .signature .cadre { height: calc(11mm - var(--serre) * 4mm); border-bottom: 1px solid var(--or); }
   .signature span { display: block; margin-top: 2mm; font-size: 7.5pt; letter-spacing: .3em; text-transform: uppercase; color: var(--gris); }
-  .mention { margin-top: 4mm; font-size: 8pt; color: var(--gris); text-align: center; font-style: italic; }
+  .mention { margin-top: calc(4mm - var(--serre) * 1.5mm); font-size: 8pt; color: var(--gris); text-align: center; font-style: italic; }
 
-  /* ── Pied : vague dorée, olive ── */
-  .pied { position: relative; height: 28mm; flex: none; margin-top: auto; break-inside: avoid; }
+  /* ── Pied : vague dorée, olive. Posé sur le bord bas de la feuille (à l'impression : de chaque feuille). ── */
+  .pied { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--pied); }
   .pied svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .pied .txt { position: absolute; bottom: 3.5mm; inset-inline: var(--mx); display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm;
                color: #F1E9DB; font-size: 8.5pt; line-height: 1.75; }
@@ -141,7 +202,6 @@
   .pied .d.logo { max-width: 112mm; display: flex; align-items: flex-end; justify-content: flex-end; gap: 5mm; }
   .pied .d.logo .adr { max-width: 62mm; }
   .pied .d.logo img { height: 9mm; width: auto; max-width: 40mm; object-fit: contain; object-position: right bottom; flex: none; display: block; }
-  .pousse { flex: 1; min-height: 3mm; }
 
   .filigrane { position: absolute; top: 46%; left: 50%; transform: translate(-50%,-50%) rotate(-28deg); font-size: 90pt; font-weight: 900;
                letter-spacing: .06em; color: var(--or); opacity: .09; pointer-events: none; white-space: nowrap; z-index: 2; }
@@ -150,22 +210,29 @@
 </head>
 <body>
 <button class="btn-print no-print" onclick="window.print()">{{ ico('imprimer') }} {{ L.imprimer }}</button>
+<div class="note-pages no-print">Ce document s'imprime sur plusieurs feuilles A4.</div>
 
 <div class="page">
   {% if doc.statut == 'paye' %}<div class="filigrane">{{ L.paye }}</div>{% endif %}
   {% if doc.statut == 'annule' %}<div class="filigrane annule">{{ L.annule }}</div>{% endif %}
 
+  <div class="corps">
+  <div class="marge"><div></div></div>
+  <div class="marge bas"><div></div></div>
+  <div class="contenu">
+
   <!-- En-tête -->
   <div class="tete">
     <svg viewBox="0 0 210 68" preserveAspectRatio="none" aria-hidden="true">
       <defs>
-        <linearGradient id="or" x1="0" y1="0" x2="1" y2="0">
+        <linearGradient id="or" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="210" y2="0">
           <stop offset="0" stop-color="#8E6C33"/><stop offset=".35" stop-color="#E3C487"/>
           <stop offset=".7" stop-color="#B8914F"/><stop offset="1" stop-color="#E3C487"/>
         </linearGradient>
       </defs>
-      <path d="M0,0 H210 V7 C178,13 150,13 128,30 C104,49 84,63 54,65 C34,66.5 14,64 0,61 Z" fill="url(#or)"/>
-      <path d="M0,0 H210 V4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#3A4030"/>
+      {#- Le cadre va de 0 à 210 en largeur et de 0 à 68 en hauteur ; les tracés débordent jusqu'à −4 en haut et 216 à droite -#}
+      <path d="M0,-4 H216 V5.9 L210,7 C178,13 150,13 128,30 C104,49 84,63 54,65 C34,66.5 14,64 0,61 Z" fill="url(#or)"/>
+      <path d="M0,-4 H216 V3.45 L210,4.5 C178,10 148,10.5 126,27.5 C102,46.5 82,60 54,62 C34,63.5 14,61.5 0,59 Z" fill="#3A4030"/>
     </svg>
     {#- Le logo ou le nom, jamais les deux : un logo porte déjà le nom de la société, le répéter dessous faisait doublon.
         Le nom reste de toute façon écrit en bas de page (avec l'adresse) et dans les informations de paiement. -#}
@@ -179,7 +246,7 @@
     <div class="titre">{{ L.titre }}</div>
   </div>
 
-  <div class="corps">
+  <div class="interieur">
     <div class="haut">
       <div class="client">
         <div class="eti">{{ L.a }}</div>
@@ -229,6 +296,7 @@
       </tbody>
     </table>
 
+    <div class="cloture">
     <div class="bas">
       <div class="gauche">
         {#- Le nom de la société en toutes lettres, sur chaque document : avec un logo, il n'est plus écrit ni en haut ni
@@ -296,20 +364,24 @@
 
     {#- Les conditions de paiement n'ont pas leur place sur un bon de livraison ou de commande fournisseur -#}
     {% if cabinet.mention_legale and avec_paiement %}<div class="mention">{{ cabinet.mention_legale }}</div>{% endif %}
-    <div class="pousse"></div>
+    </div>
+  </div>
+
+  </div>
   </div>
 
   <!-- Pied -->
   <div class="pied">
     <svg viewBox="0 0 210 34" preserveAspectRatio="none" aria-hidden="true">
       <defs>
-        <linearGradient id="or2" x1="0" y1="0" x2="1" y2="0">
+        <linearGradient id="or2" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="210" y2="0">
           <stop offset="0" stop-color="#E3C487"/><stop offset=".4" stop-color="#B8914F"/>
           <stop offset=".75" stop-color="#E3C487"/><stop offset="1" stop-color="#8E6C33"/>
         </linearGradient>
       </defs>
-      <path d="M0,34 V15 C28,7 60,5.5 92,10.5 C124,15.5 150,15 176,8.5 C190,5 202,2 210,0 V34 Z" fill="url(#or2)"/>
-      <path d="M0,34 V17.5 C28,9.5 60,8 92,13 C124,18 150,17.5 176,11 C190,7.5 202,4.5 210,2.5 V34 Z" fill="#3A4030"/>
+      {#- Le cadre va de 0 à 210 en largeur et de 0 à 34 en hauteur ; les tracés débordent jusqu'à 216 à droite et 35,2 en bas (1 mm) -#}
+      <path d="M0,35.2 V15 C28,7 60,5.5 92,10.5 C124,15.5 150,15 176,8.5 C190,5 202,2 210,0 L216,-1.5 V35.2 Z" fill="url(#or2)"/>
+      <path d="M0,35.2 V17.5 C28,9.5 60,8 92,13 C124,18 150,17.5 176,11 C190,7.5 202,4.5 210,2.5 L216,1 V35.2 Z" fill="#3A4030"/>
     </svg>
     <div class="txt">
       <div>
@@ -333,5 +405,6 @@
     </div>
   </div>
 </div>
+<script>{{ ajustement }}</script>
 </body>
 </html>

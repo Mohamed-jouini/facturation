@@ -1,5 +1,6 @@
 """Envoi d'e-mails par SMTP et modèles de messages (aucune dépendance à l'application)."""
 import base64
+import html
 import re
 import smtplib
 import socket
@@ -95,25 +96,61 @@ def _expliquer(e, cfg):
     return f"Le serveur d'envoi a refusé le message : {_une_ligne(str(e), 160)}"
 
 
-def envoyer(cfg, destinataires, objet, texte, pieces=(), cci=()):
+def _en_html(texte):
+    return html.escape(texte).replace('\n', '<br>\n')
+
+
+def page_html(texte, signature, cid, largeur, hauteur, nom=''):
+    """Version HTML du message : le même texte, la signature, puis le logo, joint au message et appelé par « cid: ».
+
+    largeur, hauteur : celles du fichier du logo ; il est affiché à 200 × 60 au plus (deux fois moins que le fichier,
+    pour rester net sur les écrans fins). nom : texte montré à la place du logo quand les images sont bloquées.
+    """
+    echelle = min(1, 200 / largeur, 60 / hauteur)
+    l, h = max(1, round(largeur * echelle)), max(1, round(hauteur * echelle))
+    bloc_signature = f'<div style="margin-top:16px;color:#3A4030">{_en_html(signature)}</div>' if signature else ''
+    return ('<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"></head>'
+            '<body style="margin:0;padding:0;background:#ffffff">'
+            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">'
+            f'{_en_html(texte)}{bloc_signature}'
+            f'<div style="margin-top:12px"><img src="cid:{cid}" width="{l}" height="{h}" alt="{html.escape(nom)}" '
+            f'style="display:block;border:0;width:{l}px;height:{h}px"></div>'
+            '</div></body></html>')
+
+
+def envoyer(cfg, destinataires, objet, texte, pieces=(), cci=(), signature=None):
     """Envoie un message texte avec pièces jointes [(nom, octets, type MIME)].
 
     cfg : host, port, securite ('starttls' | 'ssl' | 'aucune'), user, password,
           expediteur (adresse), nom (nom affiché), repondre_a (facultatif).
+    signature : {'texte': …, 'logo': (octets PNG, largeur, hauteur) ou None}, ajoutée à la fin du message. Avec un
+          logo, le message a aussi une version HTML où le logo s'affiche sous la signature ; le texte seul reste
+          lisible partout.
     """
     if not cfg.get('host') or not cfg.get('expediteur'):
         raise CourrielErreur("L'envoi d'e-mails n'est pas configuré (Paramètres → E-mail).")
     if not destinataires:
         raise CourrielErreur('Aucun destinataire.')
+    domaine = cfg['expediteur'].rsplit('@', 1)[-1]
     msg = EmailMessage()
     msg['From'] = formataddr((_une_ligne(cfg.get('nom', ''), 80), cfg['expediteur']))
     msg['To'] = ', '.join(destinataires)
     msg['Subject'] = _une_ligne(objet) or '(sans objet)'
     msg['Date'] = formatdate(localtime=True)
-    msg['Message-ID'] = make_msgid(domain=cfg['expediteur'].rsplit('@', 1)[-1])
+    msg['Message-ID'] = make_msgid(domain=domaine)
     if cfg.get('repondre_a'):
         msg['Reply-To'] = cfg['repondre_a']
-    msg.set_content(texte or '')
+    signature = signature or {}
+    texte_signature = (signature.get('texte') or '').strip()
+    texte = (texte or '').rstrip()
+    msg.set_content(texte + (f'\n\n{texte_signature}' if texte_signature else '') + '\n')
+    if signature.get('logo'):
+        png, largeur, hauteur = signature['logo']
+        cid = make_msgid(domain=domaine)
+        msg.add_alternative(page_html(texte, texte_signature, cid[1:-1], largeur, hauteur, cfg.get('nom', '')),
+                            subtype='html')
+        msg.get_payload()[1].add_related(png, maintype='image', subtype='png', cid=cid, disposition='inline',
+                                         filename='logo.png')
     for nom, data, mime in pieces:
         principal, _, sous_type = mime.partition('/')
         msg.add_attachment(data, maintype=principal, subtype=sous_type or 'octet-stream', filename=nom)

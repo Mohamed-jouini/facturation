@@ -1,16 +1,17 @@
 """Tableau de bord, paramètres, clients et fournisseurs, catalogue d'articles, exercices."""
+import io
 import os
 import re
 from calendar import monthrange
 from datetime import date
 
-from flask import abort, flash, g, jsonify, render_template, request, send_from_directory
+from flask import abort, flash, g, jsonify, render_template, request, send_file, send_from_directory
 
 import courriel
 import fichiers
 from app import (DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
-                 exercice_courant, get_societe, get_tva_options, go, journal, logo_pret, one,
-                 preparer_fichier_logo, q, rows, to_date, to_num)
+                 exercice_courant, get_societe, get_tva_options, go, journal, logo_courriel, logo_pret, one,
+                 preparer_fichier_logo, q, rows, taille_png, to_date, to_num)
 from vues_documents import DOC_SELECT, synthese
 
 COULEURS_ANNEAU = ['#3A4030', '#B8935A', '#D6BE94', '#8A8F74', '#E6DCC6']
@@ -125,8 +126,11 @@ def parametres():
         flash('Paramètres enregistrés.', 'success')
         return go('/parametres')
     societe = get_societe()
+    m = RE_LOGO.fullmatch(societe['logo_url'] or '')
     return render_template('parametres.html', cabinet=societe, NUM_FORMATS=NUM_FORMATS,
                            logo_pret=logo_pret(societe['logo_url']),
+                           # Logo repris dans les e-mails : importé en PNG (« v=… » de son adresse, pour recharger l'aperçu)
+                           logo_email_v=societe['logo_url'].partition('?')[2] or '1' if m and m.group('ext') == 'png' else '',
                            SECURITES=courriel.SECURITES, modeles={
                                'email_objet': courriel.OBJET_DEFAUT,
                                'email_message': courriel.MESSAGE_DEFAUT,
@@ -168,6 +172,8 @@ def parametres_email():
        int(to_num(f.get('relance_intervalle'), 15, lo=1, hi=365)),
        int(to_num(f.get('relance_max'), 3, lo=1, hi=20)),
        f.get('relance_objet', '').strip()[:200], f.get('relance_message', '').strip()[:4000]))
+    q("UPDATE societe SET email_signature=%s, email_signature_logo=%s WHERE id=1",
+      (f.get('email_signature', '').strip()[:1000], bool(f.get('email_signature_logo'))))
     # Mot de passe : remplacé seulement s'il est saisi, effacé si la case est cochée
     if f.get('smtp_password_effacer'):
         q("UPDATE societe SET smtp_password='' WHERE id=1")
@@ -196,11 +202,27 @@ def upload_logo():
         return jsonify({'error': "Ce fichier n'est pas une image PNG, JPG, GIF ou WEBP"}), 400
     dossier = dossier_logos()                 # un dossier par société
     os.makedirs(dossier, exist_ok=True)
+    for ancien in ('logo-origine.png', 'logo-courriel.png'):       # tirés du logo précédent
+        try:
+            os.remove(os.path.join(dossier, ancien))
+        except FileNotFoundError:
+            pass
     fname = f'logo.{ext}'
     f.save(os.path.join(dossier, fname))
     # La page Paramètres envoie une image déjà préparée (recadrée, passée en clair au besoin) et le dit.
     # Un envoi brut est préparé ici quand c'est possible (fichier PNG) ; sinon le logo reste tel quel.
     pret = request.form.get('prepare') == '1' or preparer_fichier_logo(dossier, fname)
+    # Elle y joint la version de la signature des e-mails (fond blanc, 400 × 120 au plus) ; sans elle, cette version
+    # sera fabriquée au premier envoi (app.logo_courriel)
+    courriel_png = request.files.get('logo_courriel')
+    if pret and ext == 'png' and courriel_png:
+        donnees = courriel_png.stream.read(2_000_000)
+        taille = taille_png(donnees)
+        if taille and taille[0] <= 400 and taille[1] <= 120:
+            chemin = os.path.join(dossier, 'logo-courriel.png')
+            with open(chemin + '.tmp', 'wb') as sortie:          # mis en place d'un coup : jamais lu à moitié écrit
+                sortie.write(donnees)
+            os.replace(chemin + '.tmp', chemin)
     logo_url = adresse_logo(fname, pret)
     q("UPDATE societe SET logo_url=%s WHERE id=1", (logo_url,))
     journal('Modification', 'Logo remplacé')
@@ -209,6 +231,11 @@ def upload_logo():
 
 @app.route('/logo/<filename>')
 def serve_logo(filename):
+    if filename == 'logo-courriel.png':       # logo des e-mails : aperçu de la signature (Paramètres → E-mail)
+        res = logo_courriel()
+        if not res:
+            abort(404)
+        return send_file(io.BytesIO(res[0]), mimetype='image/png')
     if not re.fullmatch(r'logo\.(png|jpg|gif|webp)', filename):
         abort(404)
     return send_from_directory(dossier_logos(), filename)

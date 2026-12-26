@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shutil
+import struct
 import time
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
@@ -276,6 +277,9 @@ ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_intervalle INTEGER NOT NULL
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_max        INTEGER NOT NULL DEFAULT 3;
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_objet      TEXT NOT NULL DEFAULT '';
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_message    TEXT NOT NULL DEFAULT '';
+-- Signature ajoutée à la fin de chaque e-mail, et logo de la société dessous (case à cocher)
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature      TEXT NOT NULL DEFAULT '';
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature_logo BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Taux de retenue habituel du tiers (proposé sur ses factures) et refus des relances
 ALTER TABLE tiers ADD COLUMN IF NOT EXISTS rs_taux      NUMERIC(5,2) NOT NULL DEFAULT 0;
@@ -549,6 +553,46 @@ def preparer_fichier_logo(dossier, fichier):
         return True
     except Exception:          # fichier illisible, variante de PNG inattendue, disque plein… : le logo reste tel quel
         return False
+
+
+def taille_png(donnees):
+    """(largeur, hauteur) d'un fichier PNG, lues dans son en-tête ; None si ce n'en est pas un."""
+    if donnees[:8] != logo.SIGNATURE or len(donnees) < 24 or donnees[12:16] != b'IHDR':
+        return None
+    return struct.unpack('>II', donnees[16:24])
+
+
+def logo_courriel():
+    """Logo de la signature des e-mails : (octets PNG, largeur, hauteur), ou None si la société n'a pas de logo importé
+    en PNG ou s'il n'a pas pu être lu.
+
+    Gardé à côté du logo (logo-courriel.png). La page Paramètres l'envoie tout prêt avec le logo ; sinon (logo importé
+    avant cette version, ou navigateur qui n'a pas su le préparer) il est fabriqué ici au premier besoin
+    (logo.pour_courriel), de préférence à partir de l'image d'origine gardée lors du même import : elle a les
+    couleurs du logo, avant son passage en clair pour l'olive des documents."""
+    m = RE_LOGO.fullmatch(get_societe()['logo_url'] or '')
+    if not m or m.group('ext') != 'png':
+        return None
+    dossier = dossier_logos()
+    chemin = os.path.join(dossier, m.group('fichier'))
+    cache, origine = os.path.join(dossier, 'logo-courriel.png'), os.path.join(dossier, 'logo-origine.png')
+    try:
+        date_logo = os.path.getmtime(chemin)
+        if os.path.exists(cache) and os.path.getmtime(cache) >= date_logo - 1:
+            with open(cache, 'rb') as f:
+                donnees = f.read()
+            if taille_png(donnees):
+                return (donnees, *taille_png(donnees))
+        source = origine if os.path.exists(origine) and abs(os.path.getmtime(origine) - date_logo) < 60 else chemin
+        with open(source, 'rb') as f:
+            png, largeur, hauteur = logo.pour_courriel(f.read())
+        provisoire = f'{cache}.{os.getpid()}.tmp'       # écrit à côté puis mis en place d'un coup
+        with open(provisoire, 'wb') as f:
+            f.write(png)
+        os.replace(provisoire, cache)
+        return png, largeur, hauteur
+    except Exception:          # fichier illisible, disque plein… : l'e-mail part sans logo
+        return None
 
 
 def q(sql, params=()):

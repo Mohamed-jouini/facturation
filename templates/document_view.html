@@ -70,7 +70,7 @@
           <div><label>Objet</label><input type="text" name="objet" value="{{ courriel_objet }}" maxlength="200" style="width:100%"></div>
           <div><label>Message</label><textarea name="message" rows="8" style="width:100%">{{ courriel_message }}</textarea></div>
           {% if cabinet.email_copie %}<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="copie" checked style="width:auto"> Copie cachée à {{ cabinet.email_copie }}</label>{% endif %}
-          <div class="muted" style="font-size:11px">Le document est joint au message en PDF.</div>
+          <div class="muted" style="font-size:11px">Le document est joint au message en PDF.{% if note_signature %} {{ note_signature }}{% endif %}</div>
           <button type="submit" class="btn btn-primary">Envoyer</button>
         </form>
         {% endif %}

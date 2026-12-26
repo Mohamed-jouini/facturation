@@ -406,5 +406,100 @@ check('logo : une image à fond plein est recadrée à son dessin, jamais passé
 r = logo.preparer(dessin(50, 40, VIDE, 10, 15, 20, 5, (30, 79, 163, 12)))
 check('logo : des points presque invisibles ne comptent pas comme du dessin', (r['largeur'], r['hauteur'], r['png']) == (50, 40, None), r)
 
+
+# ── Logo de la signature des e-mails : fond blanc, 400 × 120 au plus, logo clair repassé en olive ──
+BLANC_OPAQUE = bytes((255, 255, 255, 255))
+
+
+def couleurs(png):
+    largeur, hauteur, pts = logo.lire_png(png)
+    return largeur, hauteur, {bytes(pts[i:i + 4]) for i in range(0, len(pts), 4)}
+
+
+png, l, h = logo.pour_courriel(marges)                      # bleu, fond transparent, avec des marges
+check('logo des e-mails : recadré, couleurs gardées, posé sur du blanc (plus aucune transparence)',
+      (l, h) == (20, 8) and couleurs(png) == (20, 8, {bytes(BLEU)}), couleurs(png))
+def cadre_vide(largeur, hauteur, x, y, lw, lh, point):
+    """Fond transparent portant un cadre de 2 points d'épaisseur, vide au milieu, comme les lettres d'un logo."""
+    lignes = []
+    for j in range(hauteur):
+        ligne = bytearray(bytes(VIDE) * largeur)
+        if y <= j < y + 2 or y + lh - 2 <= j < y + lh:
+            ligne[x * 4:(x + lw) * 4] = bytes(point) * lw
+        elif y <= j < y + lh:
+            ligne[x * 4:(x + 2) * 4] = bytes(point) * 2
+            ligne[(x + lw - 2) * 4:(x + lw) * 4] = bytes(point) * 2
+        lignes.append(bytes(ligne))
+    return png_essai(largeur, hauteur, 6, 8, lignes)
+
+
+clair = logo.preparer(cadre_vide(40, 20, 5, 4, 30, 12, BLEU))     # la version passée en clair pour l'olive des documents
+png, l, h = logo.pour_courriel(clair['png'])
+check('logo des e-mails : un logo clair (celui des documents) est repassé en olive, sinon invisible sur du blanc',
+      clair['clair'] and couleurs(png) == (30, 12, {bytes(logo.OLIVE) + b'\xff', BLANC_OPAQUE}), couleurs(png))
+png, l, h = logo.pour_courriel(dessin(4, 2, (0, 0, 0, 128), 0, 0, 4, 2, (0, 0, 0, 128)))
+check('logo des e-mails : un point à moitié transparent est mêlé au blanc', couleurs(png)[2] == {bytes((127, 127, 127, 255))}, couleurs(png))
+BLANC, ROUGE = bytes((255, 255, 255, 255)), bytes((200, 30, 30, 255))
+grand = png_essai(900, 250, 6, 8, [BLANC * 100 + ROUGE * 700 + BLANC * 100 if 25 <= y < 225 else BLANC * 900 for y in range(250)])
+png, l, h = logo.pour_courriel(grand)
+check('logo des e-mails : une grande image est recadrée puis réduite pour tenir dans 400 × 120 (700 × 200 → 350 × 100)',
+      (l, h) == (350, 100) and couleurs(png) == (350, 100, {ROUGE}) and len(png) < 5000, (l, h, len(png)))
+check('logo des e-mails : affiché à 200 × 60 au plus, proportions gardées',
+      'width="200" height="60"' in courriel.page_html('x', '', 'c', 400, 120)
+      and 'width="180" height="60"' in courriel.page_html('x', '', 'c', 300, 100)
+      and 'width="20" height="8"' in courriel.page_html('x', '', 'c', 20, 8))
+
+# ── Courriel : signature et logo à la fin du message (faux serveur local) ──
+import email
+import email.policy
+import socket
+from aiosmtpd.controller import Controller
+
+
+class Boite:
+    def __init__(self):
+        self.recus = []
+
+    async def handle_DATA(self, serveur, session, enveloppe):
+        self.recus.append(enveloppe)
+        return '250 OK'
+
+
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    port_sig = s.getsockname()[1]
+boite_sig = Boite()
+ctl = Controller(boite_sig, hostname='127.0.0.1', port=port_sig)
+ctl.start()
+try:
+    cfg = {'host': '127.0.0.1', 'port': port_sig, 'securite': 'aucune', 'expediteur': 'f@exemple.tn', 'nom': 'D-Technology'}
+    joint = [('f.pdf', b'%PDF-1.4 essai', 'application/pdf')]
+    courriel.envoyer(cfg, ['c@exemple.tn'], 'Facture', 'Bonjour,\n\nCordialement,', pieces=joint,
+                     signature={'texte': 'Prénom Nom\nTél. : 71 000 000', 'logo': None})
+    m = email.message_from_bytes(boite_sig.recus[-1].content, policy=email.policy.default)
+    corps = m.get_body(('plain',)).get_content().replace('\r\n', '\n')      # fins de ligne telles que reçues par SMTP
+    check('signature sans logo : ajoutée sous le message, e-mail en texte seul, PDF toujours joint',
+          corps.endswith('Cordialement,\n\nPrénom Nom\nTél. : 71 000 000\n') and m.get_body(('html',)) is None
+          and [p.get_filename() for p in m.iter_attachments()] == ['f.pdf'], corps)
+    png, l, h = logo.pour_courriel(marges)
+    courriel.envoyer(cfg, ['c@exemple.tn'], 'Facture', 'Bonjour <b>client</b>,\n\nCordialement,', pieces=joint,
+                     signature={'texte': 'Prénom Nom', 'logo': (png, l, h)})
+    m = email.message_from_bytes(boite_sig.recus[-1].content, policy=email.policy.default)
+    images = [p for p in m.walk() if p.get_content_type() == 'image/png']
+    page = m.get_body(('html',)).get_content()
+    cid = images[0]['Content-ID'].strip('<>') if images else '?'
+    check('signature avec logo : version HTML (texte échappé, signature, logo joint et appelé par son « cid »)',
+          len(images) == 1 and images[0].get_content() == png and images[0].get_content_disposition() == 'inline'
+          and f'src="cid:{cid}"' in page and 'Bonjour &lt;b&gt;client&lt;/b&gt;,<br>' in page and 'Prénom Nom</div>' in page
+          and 'width="20" height="8"' in page and 'alt="D-Technology"' in page, page[:600])
+    corps = m.get_body(('plain',)).get_content().replace('\r\n', '\n')
+    check('signature avec logo : le texte seul reste là pour les messageries sans HTML', corps.endswith('Cordialement,\n\nPrénom Nom\n'), corps)
+    check('signature avec logo : structure standard (mixte > alternative > lié), le PDF reste la seule pièce jointe',
+          m.get_content_type() == 'multipart/mixed' and [p.get_content_type() for p in m.iter_parts()] == ['multipart/alternative', 'application/pdf']
+          and [p.get_content_type() for p in m.get_payload()[0].iter_parts()] == ['text/plain', 'multipart/related']
+          and [p.get_filename() for p in m.iter_attachments()] == ['f.pdf'], [p.get_content_type() for p in m.walk()])
+finally:
+    ctl.stop()
+
 print('\nÉCHECS :', fails if fails else 'aucun')
 sys.exit(1 if fails else 0)

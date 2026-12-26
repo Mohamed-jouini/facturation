@@ -244,6 +244,9 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
     // 4. Une très grande image : ramenée à 1200 px de côté
     var g1 = await preparerLogo(dessiner(3000, 600, '#B8914F', 0, 0, 1, 1, '#B8914F'), false);
     r.grande = { origine: g1.origine, taille: [g1.largeur, g1.hauteur] };
+    // Version de la signature des e-mails (fond blanc, 400 × 120 au plus) : un logo clair y est repassé en olive
+    var e1 = logoPourCourriel(c1), e2 = logoPourCourriel(g1), e3 = logoPourCourriel(a);
+    r.courriel = { clair: [e1.width, e1.height, point(e1, 145, 47)], grande: [e2.width, e2.height], fonce: point(e3, 100, 20) };
     // 5. Le parcours à l'écran : fichier choisi → aperçu sur fond olive → envoi de l'image préparée
     var fichier = new File([await (await fetch(marges)).blob()], 'mon logo.png', { type: 'image/png' });
     var choix = new DataTransfer(); choix.items.add(fichier);
@@ -256,7 +259,8 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
     r.hors = releve().n;                                   // aperçu affiché : rien ne dépasse d'un écran de téléphone
     var envoi = null;
     window.fetch = async function (adresse, o) {
-      envoi = { adresse: adresse, methode: o.method, fichier: o.body.get('logo_file'), prepare: o.body.get('prepare') };
+      envoi = { adresse: adresse, methode: o.method, fichier: o.body.get('logo_file'), prepare: o.body.get('prepare'),
+                courriel: o.body.get('logo_courriel') };
       return { json: async function () { return { ok: false, error: 'essai' }; } };
     };
     window.alert = function (texte) { r.alerte = texte; };
@@ -264,6 +268,11 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
     var recu = await createImageBitmap(envoi.fichier);
     r.envoi = { adresse: envoi.adresse, methode: envoi.methode, nom: envoi.fichier.name, type: envoi.fichier.type, taille: [recu.width, recu.height],
                 prepare: envoi.prepare };
+    if (envoi.courriel) {
+      var image = await createImageBitmap(envoi.courriel), toile = d.createElement('canvas');
+      toile.width = image.width; toile.height = image.height; toile.getContext('2d').drawImage(image, 0, 0);
+      r.envoi.courriel = { taille: [image.width, image.height], couleur: point(toile, 100, 20), nom: envoi.courriel.name };
+    }
     // Case décochée : le logo part recadré, dans ses couleurs d'origine
     d.getElementById('logoClair').checked = false;
     logoEnCours = apercuLogo(false); await logoEnCours;
@@ -512,6 +521,11 @@ x = e.get('envoi') or {}
 check("logo : c'est l'image préparée qui est envoyée (PNG recadré), à la bonne adresse, et annoncée comme telle",
       x.get('adresse') == '/upload-logo' and x.get('methode') == 'POST' and x.get('nom') == 'logo.png' and x.get('type') == 'image/png'
       and x.get('taille') == [200, 40] and x.get('prepare') == '1' and 'essai' in e.get('alerte', ''), (x, e.get('alerte')))
+check("logo : avec lui part sa version pour les e-mails, aux couleurs d'origine (pas la version claire des documents)",
+      x.get('courriel') == {'taille': [200, 40], 'couleur': [30, 79, 163, 255], 'nom': 'logo-courriel.png'}, x.get('courriel'))
+x = e.get('courriel') or {}
+check('logo des e-mails (navigateur) : un logo clair repassé en olive, une grande image ramenée à 400 × 120 au plus, un foncé gardé',
+      x.get('clair') == [290, 94, [58, 64, 48, 255]] and x.get('grande') == [400, 80] and x.get('fonce') == [30, 79, 163, 255], x)
 x = e.get('decoche') or {}
 check('logo : case décochée, il part recadré dans ses couleurs',
       x.get('clair') is False and x.get('taille') == [200, 40] and x.get('couleurs') == [30, 79, 163, 255], x)

@@ -789,4 +789,144 @@ t = c.get('/utilisateurs').text
 check('page des utilisateurs : le rôle administrateur annonce le déverrouillage des factures',
       'y compris paramètres, utilisateurs et déverrouillage des factures' in html.unescape(t))
 
+
+# ═══ 10. SIGNATURE DES E-MAILS, AVEC LE LOGO DE LA SOCIÉTÉ ═══
+import logo  # noqa: E402
+from outils import png_essai  # noqa: E402
+
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    PORT10 = s.getsockname()[1]
+boite10 = Boite()
+smtp10 = Controller(boite10, hostname='127.0.0.1', port=PORT10)
+smtp10.start()
+R10 = dict(REGLAGES, smtp_port=str(PORT10), smtp_password='')
+post(c, '/parametres/email', R10)
+SIGNATURE = 'Prénom Nom\nService facturation\n{societe}'
+FONCE = (20, 30, 40, 255)
+
+
+def logo_essai(point, largeur=60, hauteur=30):
+    """Logo à fond transparent, avec des marges : un cadre (comme les lettres d'un logo, vide au milieu) de 30 × 10."""
+    lignes = []
+    for y in range(hauteur):
+        ligne = bytearray(bytes(4) * largeur)
+        if y in (10, 11, 18, 19):
+            ligne[15 * 4:45 * 4] = bytes(point) * 30
+        elif 10 < y < 19:
+            ligne[15 * 4:17 * 4] = bytes(point) * 2
+            ligne[43 * 4:45 * 4] = bytes(point) * 2
+        lignes.append(bytes(ligne))
+    return png_essai(largeur, hauteur, 6, 8, lignes)
+
+
+def dernier10():
+    m = email.message_from_bytes(boite10.recus[-1].content, policy=email.policy.default)
+    texte = m.get_body(('plain',)).get_content().replace('\r\n', '\n')
+    page = m.get_body(('html',))
+    images = [p for p in m.walk() if p.get_content_type() == 'image/png']
+    return m, texte, page.get_content() if page else None, images
+
+
+def logo_dans_page(page, images):
+    """Le logo est joint au message et appelé dans la version HTML par son « cid »."""
+    return len(images) == 1 and page is not None and f"cid:{images[0]['Content-ID'].strip('<>')}" in page
+
+
+# Logo foncé importé tel quel : le serveur le prépare pour les documents (passé en clair) et garde l'original
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(logo_essai(FONCE)), 'logo.png')}, content_type='multipart/form-data')
+soc = b.one("SELECT logo_url FROM societe")
+check('logo importé et préparé pour les documents (passé en clair)', r.json.get('ok') and soc['logo_url'].endswith('p'), soc)
+t = c.get('/parametres').text
+check('Paramètres : partie « Signature des e-mails », avec la case du logo et un aperçu du logo des e-mails',
+      'Signature des e-mails' in t and 'name="email_signature"' in t and 'name="email_signature_logo"' in t
+      and f"/logo/logo-courriel.png?{soc['logo_url'].partition('?')[2]}" in t and 'Aucun logo' not in t)
+r = c.get('/logo/logo-courriel.png')
+lu = logo.lire_png(r.data) if r.status_code == 200 else (0, 0, b'')
+vus = {bytes(lu[2][i:i + 4]) for i in range(0, len(lu[2]), 4)}
+check("logo des e-mails : tiré de l'original (couleurs foncées, pas la version claire des documents), recadré, sur du blanc",
+      r.mimetype == 'image/png' and lu[:2] == (30, 10) and vus == {bytes(FONCE), bytes((255, 255, 255, 255))}, (r.status_code, lu[:2], vus))
+
+# Signature enregistrée, logo coché
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on'))
+soc = b.one("SELECT email_signature, email_signature_logo FROM societe")
+check('signature et case du logo enregistrées', (soc['email_signature'], soc['email_signature_logo']) == (SIGNATURE, True), soc)
+s10 = creer('facture', GAMMA, jour(-40), [('Signature', 1, 100, 19)])
+t = html.unescape(c.get(f'/documents/{s10}').text)
+check("« Envoyer » : la fenêtre dit que la signature et le logo seront ajoutés ; le message proposé s'arrête à « Cordialement, »",
+      'Votre signature et le logo sont ajoutés à la fin.' in t and 'Cordialement,</textarea>' in t, t[t.find('Cordialement'):][:80])
+n_avant = len(boite10.recus)
+r = post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('facture envoyée : signature sous le message, {societe} remplacé, sans répéter le nom de la société',
+      len(boite10.recus) == n_avant + 1 and texte.endswith('Cordialement,\n\nPrénom Nom\nService facturation\nD-Technology\n')
+      and texte.count('D-Technology') == 1, texte[-160:])
+check('facture envoyée : version HTML avec la signature et le logo des e-mails, PDF toujours joint',
+      logo_dans_page(page, images) and images[0].get_content() == c.get('/logo/logo-courriel.png').data
+      and 'Service facturation<br>' in page and [p.get_filename() for p in m.iter_attachments()] == [f"Facture-{b.doc(s10)['numero']}.pdf"],
+      (page or '')[:400])
+r = post(c, f'/documents/{s10}/relancer')
+m, texte, page, images = dernier10()
+check('relance : même signature, même logo', 'Relance de la facture' in lire(r) and 'Rappel' in m['Subject']
+      and texte.endswith('Prénom Nom\nService facturation\nD-Technology\n') and logo_dans_page(page, images), texte[-120:])
+r = post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on', essai='1', essai_a='moi@exemple.tn'))
+m, texte, page, images = dernier10()
+check("message d'essai : avec la signature et le logo, pour voir le résultat", 'Essai' in m['Subject']
+      and texte.endswith('Prénom Nom\nService facturation\nD-Technology\n') and logo_dans_page(page, images), texte)
+
+# Logo décoché : texte seul ; signature avec des caractères spéciaux : échappée dans la version HTML
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE))
+t = html.unescape(c.get(f'/documents/{s10}').text)
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('logo décoché : signature seule, e-mail en texte simple', 'Votre signature est ajoutée à la fin.' in t and page is None and not images
+      and texte.endswith('Service facturation\nD-Technology\n'), texte[-100:])
+post(c, '/parametres/email', dict(R10, email_signature='<b>Gras</b> & <script>x</script>', email_signature_logo='on'))
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('signature avec des balises : affichée telle quelle, jamais interprétée', page is not None and '&lt;b&gt;Gras&lt;/b&gt; &amp; &lt;script&gt;' in page
+      and '<script>' not in page and texte.endswith('<b>Gras</b> & <script>x</script>\n'), (page or '')[-500:])
+post(c, '/parametres/email', dict(R10, email_signature='', email_signature_logo='on'))
+t = html.unescape(c.get(f'/documents/{s10}').text)
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('logo seul, sans signature : le logo sous le message, la ligne du nom de la société gardée',
+      'Le logo est ajouté à la fin.' in t and 'Cordialement,\nD-Technology</textarea>' in t and logo_dans_page(page, images)
+      and texte.endswith('Cordialement,\nD-Technology\n'), texte[-80:])
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on'))
+
+# Logo réimporté depuis la page (préparé dans le navigateur, avec sa version pour les e-mails)
+pour_courriel = logo.pour_courriel(logo_essai((200, 30, 30, 255)))[0]
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(logo.preparer(logo_essai(FONCE))['png']), 'logo.png'), 'prepare': '1',
+                             'logo_courriel': (io.BytesIO(pour_courriel), 'logo-courriel.png')}, content_type='multipart/form-data')
+dossier = os.path.join(os.environ['LOGO_DIR'], 'test')
+check("logo préparé dans le navigateur : sa version pour les e-mails est gardée telle quelle, l'ancien original oublié",
+      r.json.get('ok') and c.get('/logo/logo-courriel.png').data == pour_courriel and not os.path.exists(os.path.join(dossier, 'logo-origine.png')))
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check("l'e-mail suivant porte le nouveau logo", logo_dans_page(page, images) and images[0].get_content() == pour_courriel)
+r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(logo.preparer(logo_essai(FONCE))['png']), 'logo.png'), 'prepare': '1',
+                             'logo_courriel': (io.BytesIO(png_essai(500, 1, 6, 8, [bytes(2000)])), 'logo-courriel.png')},
+         content_type='multipart/form-data')
+lu = logo.lire_png(c.get('/logo/logo-courriel.png').data)
+vus = {bytes(lu[2][i:i + 4]) for i in range(0, len(lu[2]), 4)}
+check("version pour les e-mails trop grande : refusée, le serveur en fabrique une (logo clair repassé en olive)",
+      r.json.get('ok') and lu[:2] == (30, 10) and vus == {bytes(logo.OLIVE) + b'\xff', bytes((255, 255, 255, 255))}, (lu[:2], vus))
+
+# Sans logo utilisable : les e-mails partent sans lui, et la page le dit
+b.sql("UPDATE societe SET logo_url = ''")
+t = html.unescape(c.get('/parametres').text)
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('logo retiré : la page le signale, les e-mails gardent la signature, sans logo',
+      "Aucun logo pour l'instant" in t and '/logo/logo-courriel.png' not in t and page is None and texte.endswith('D-Technology\n')
+      and c.get('/logo/logo-courriel.png').status_code == 404)
+b.sql("UPDATE societe SET logo_url = '/logo/logo.jpg?v=1'")
+t = html.unescape(c.get('/parametres').text)
+check("logo dans un autre format que PNG : la page invite à le réimporter", 'ne peut pas être repris dans les e-mails' in t
+      and 'Votre signature est ajoutée à la fin.' in html.unescape(c.get(f'/documents/{s10}').text))
+check('signature : réglage réservé aux administrateurs', post(usr, '/parametres/email', dict(R10, email_signature='Pirate')).status_code == 302
+      and b.one("SELECT email_signature s FROM societe")['s'] == SIGNATURE)
+smtp10.stop()
+
 b.fin()

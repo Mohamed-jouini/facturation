@@ -6,13 +6,19 @@ Le même travail que dans la page Paramètres, qui le fait dans le navigateur po
 
 Ici, sans bibliothèque d'images et pour les fichiers PNG seulement. Cela sert aux logos importés avant que la page
 ne sache les préparer (ils sont repris une fois, au démarrage) et aux envois qui arrivent sans préparation.
+
+pour_courriel() en tire la version de la signature des e-mails : petite, sur fond blanc, en couleurs foncées.
 """
 import struct
 import zlib
 from itertools import accumulate
+from operator import mul
 
 SIGNATURE = b'\x89PNG\r\n\x1a\n'
 CLAIR = (246, 241, 228)        # blanc cassé des textes de l'en-tête (LOGO_CLAIR dans templates/parametres.html)
+OLIVE = (58, 64, 48)           # #3A4030, l'olive des documents : un logo clair prend cette couleur dans les e-mails
+SEUIL_CLAIR = 0.75             # clarté moyenne au-dessus de laquelle un logo à fond transparent est dit clair
+COURRIEL_MAX = (400, 120)      # taille maximale du logo des e-mails, en pixels : affiché à moitié, il reste net
 ALPHA_VISIBLE = 16             # au-dessous, un point compte comme vide
 ECART_FOND = 10                # tolérance, par couleur, pour reconnaître un fond uni
 SEUIL_FONCE = 0.45             # clarté moyenne (0 à 1) au-dessous de laquelle un logo est dit foncé
@@ -159,14 +165,12 @@ def ecrire_png(largeur, hauteur, points):
             + bloc(b'IDAT', zlib.compress(lignes, 9)) + bloc(b'IEND', b''))
 
 
-def preparer(donnees, clair=None):
-    """Recadre un logo PNG au plus près de son dessin et, s'il est foncé sur fond transparent, le passe en clair.
+def _analyser(largeur, hauteur, points):
+    """Ce que montre l'image : (transparent, cadre, clarte).
 
-    clair : True ou False pour l'imposer ; None pour décider d'après le logo (foncé → passé en clair).
-    Renvoie le constat — largeur, hauteur, origine, transparent, fonce, clair — et « png » : les octets du fichier
-    préparé, ou None quand le fichier d'origine convient déjà. Lève Illisible si le fichier ne peut pas être lu.
+    transparent : fond transparent (sinon plein) ; cadre : (x0, y0, x1, y1), le rectangle du dessin, sans les marges
+    vides ; clarte : clarté moyenne du dessin, de 0 (noir) à 1 (blanc), ou None sur fond plein, où elle n'a pas de sens.
     """
-    largeur, hauteur, points = lire_png(donnees)
     n = largeur * hauteur
     opacites = bytes(points[3::4])
     transparent = min(opacites) < 250
@@ -195,7 +199,7 @@ def preparer(donnees, clair=None):
     if x1 < 0:                                            # image unie : gardée entière
         x0, y0, x1, y1 = 0, 0, largeur - 1, hauteur - 1
 
-    fonce = False
+    clarte = None
     if transparent:                                       # clarté moyenne du dessin, sur un échantillon de points
         somme = poids = 0.0
         for i in range(0, n, max(1, n // 40000)):
@@ -203,17 +207,80 @@ def preparer(donnees, clair=None):
             if a > ALPHA_VISIBLE:
                 somme += (0.2126 * points[4 * i] + 0.7152 * points[4 * i + 1] + 0.0722 * points[4 * i + 2]) * a
                 poids += 255.0 * a
-        fonce = poids > 0 and somme / poids < SEUIL_FONCE
+        clarte = somme / poids if poids > 0 else None
+    return transparent, (x0, y0, x1, y1), clarte
+
+
+def _recadrer(largeur, points, cadre):
+    """Les points du rectangle cadre = (x0, y0, x1, y1), ligne après ligne."""
+    x0, y0, x1, y1 = cadre
+    return bytearray(b''.join(points[(y * largeur + x0) * 4:(y * largeur + x1 + 1) * 4] for y in range(y0, y1 + 1)))
+
+
+def preparer(donnees, clair=None):
+    """Recadre un logo PNG au plus près de son dessin et, s'il est foncé sur fond transparent, le passe en clair.
+
+    clair : True ou False pour l'imposer ; None pour décider d'après le logo (foncé → passé en clair).
+    Renvoie le constat — largeur, hauteur, origine, transparent, fonce, clair — et « png » : les octets du fichier
+    préparé, ou None quand le fichier d'origine convient déjà. Lève Illisible si le fichier ne peut pas être lu.
+    """
+    largeur, hauteur, points = lire_png(donnees)
+    transparent, cadre, clarte = _analyser(largeur, hauteur, points)
+    fonce = clarte is not None and clarte < SEUIL_FONCE
     clair = bool(transparent and (fonce if clair is None else clair))
     if clair:                                             # le même dessin, d'une seule couleur claire
         for c in range(3):
-            points[c::4] = bytes([CLAIR[c]]) * n
+            points[c::4] = bytes([CLAIR[c]]) * (largeur * hauteur)
 
+    x0, y0, x1, y1 = cadre
     lw, lh = x1 - x0 + 1, y1 - y0 + 1
     png = None
     if clair or (lw, lh) != (largeur, hauteur):
         if (lw, lh) != (largeur, hauteur):
-            points = b''.join(points[(y * largeur + x0) * 4:(y * largeur + x1 + 1) * 4] for y in range(y0, y1 + 1))
+            points = _recadrer(largeur, points, cadre)
         png = ecrire_png(lw, lh, points)
     return {'largeur': lw, 'hauteur': lh, 'origine': (largeur, hauteur), 'transparent': transparent,
             'fonce': fonce, 'clair': clair, 'png': png}
+
+
+def pour_courriel(donnees, maxi=COURRIEL_MAX):
+    """Logo de la signature des e-mails, qui s'affichent sur fond blanc. Renvoie (octets du PNG, largeur, hauteur).
+
+    - recadré au plus près du dessin, comme pour les documents ;
+    - un logo clair à fond transparent (celui passé en clair pour l'en-tête olive, ou un logo blanc) est repassé
+      en olive : sur du blanc, il ne se verrait pas ;
+    - réduit pour tenir dans maxi (chaque point de l'image réduite est la moyenne de ceux qu'il couvre) ;
+    - posé sur du blanc : il reste lisible dans les messageries en mode sombre.
+    Lève Illisible si le fichier ne peut pas être lu.
+    """
+    largeur, hauteur, points = lire_png(donnees)
+    transparent, cadre, clarte = _analyser(largeur, hauteur, points)
+    x0, y0, x1, y1 = cadre
+    if (x1 - x0 + 1, y1 - y0 + 1) != (largeur, hauteur):
+        points, largeur, hauteur = _recadrer(largeur, points, cadre), x1 - x0 + 1, y1 - y0 + 1
+    if transparent and clarte is not None and clarte >= SEUIL_CLAIR:
+        for c in range(3):
+            points[c::4] = bytes([OLIVE[c]]) * (largeur * hauteur)
+
+    k = max(1, -(-largeur // maxi[0]), -(-hauteur // maxi[1]))   # réduction d'un facteur entier, arrondi au-dessus
+    nl, nh = -(-largeur // k), -(-hauteur // k)
+    plein = k * k * 255              # opacité d'un carré de k × k points entièrement couvert
+    sortie = bytearray(nl * nh * 4)
+    pas = largeur * 4
+    for oy in range(nh):
+        sa, sr, sv, sb = [0] * nl, [0] * nl, [0] * nl, [0] * nl
+        for y in range(oy * k, min(hauteur, oy * k + k)):
+            ligne = points[y * pas:(y + 1) * pas]
+            rouge, vert, bleu, opacite = ligne[0::4], ligne[1::4], ligne[2::4], ligne[3::4]
+            for ox in range(nl):
+                d, f = ox * k, ox * k + k
+                a = opacite[d:f]
+                sa[ox] += sum(a)
+                sr[ox] += sum(map(mul, rouge[d:f], a))
+                sv[ox] += sum(map(mul, vert[d:f], a))
+                sb[ox] += sum(map(mul, bleu[d:f], a))
+        for ox in range(nl):
+            fond = (plein - sa[ox]) * 255 + plein // 2         # ce que le dessin ne couvre pas est blanc (+ arrondi)
+            i = (oy * nl + ox) * 4
+            sortie[i:i + 4] = bytes(((sr[ox] + fond) // plein, (sv[ox] + fond) // plein, (sb[ox] + fond) // plein, 255))
+    return ecrire_png(nl, nh, sortie), nl, nh

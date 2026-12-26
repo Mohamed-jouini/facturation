@@ -493,7 +493,7 @@ def document_view(did):
     return render_template('document_view.html', doc=doc, totaux=load_totaux(doc),
                            cabinet=get_societe(), origine=origine, derives=derives,
                            reglements=reglements, pieces=pieces, envois=envois, manque=retenue_manquante(doc),
-                           courriel_objet=objet, courriel_message=message,
+                           courriel_objet=objet, courriel_message=message, note_signature=note_signature(),
                            pdf_ok=pdf.disponible(), sens=DOC_TYPES[doc['type']]['sens'])
 
 
@@ -735,7 +735,20 @@ def modele_courriel(doc, genre='document'):
     else:
         objet = soc['email_objet'] or courriel.OBJET_DEFAUT
         message = soc['email_message'] or courriel.MESSAGE_DEFAUT
+    if soc['email_signature'].strip():
+        # La signature, ajoutée à l'envoi, remplace la ligne « {societe} » qui termine les modèles (ceux par défaut)
+        message = re.sub(r'\n[ \t]*\{societe\}\s*$', '', message)
     return courriel.remplir(objet, v), courriel.remplir(message, v)
+
+
+def note_signature():
+    """Ce que l'envoi ajoute à la fin du message (dit sous le message, dans « Envoyer ») : '' s'il n'ajoute rien."""
+    soc = get_societe()
+    m = RE_LOGO.fullmatch(soc['logo_url'] or '')
+    logo = soc['email_signature_logo'] and m is not None and m.group('ext') == 'png'
+    if soc['email_signature'].strip():
+        return 'Votre signature et le logo sont ajoutés à la fin.' if logo else 'Votre signature est ajoutée à la fin.'
+    return 'Le logo est ajouté à la fin.' if logo else ''
 
 
 # ─── PIÈCES JOINTES ───────────────────────────────────────────────────────────

@@ -10,6 +10,12 @@
   /* Aperçu du logo : même olive et même taille maximale que l'en-tête des documents (templates/document_pdf.html) */
   .apercu-logo { display:inline-block; background:#3A4030; border-radius:8px; padding:12px 16px; }
   .apercu-logo img { display:block; width:220px; height:66px; object-fit:contain; object-position:left center; }   /* 80 × 24 mm, en réduction */
+  /* Aperçu de la signature : comme dans un e-mail (courriel.page_html) — fond blanc, texte olive, logo à 200 × 60 au plus */
+  .apercu-signature { background:#ffffff; border:1px solid var(--line); border-radius:8px; padding:14px 16px;
+                      font-family:Arial, Helvetica, sans-serif; font-size:14px; line-height:1.5; color:#3A4030; }
+  #apercuSignatureTexte { white-space:pre-line; overflow-wrap:anywhere; }
+  #apercuSignatureLogo { display:block; max-width:200px; max-height:60px; margin-top:12px; }
+  #apercuSignatureTexte:empty + #apercuSignatureLogo { margin-top:0; }
 </style>
 {% endblock %}
 {% block content %}
@@ -230,6 +236,44 @@
       </div>
 
       <div class="sec">
+        <h3>Signature des e-mails</h3>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="signature">Signature</label>
+            <textarea name="email_signature" id="signature" rows="5" maxlength="1000" oninput="apercuSignature()"
+                      placeholder="Prénom Nom&#10;Service facturation&#10;Tél. : +216 …&#10;www.exemple.tn">{{ cabinet.email_signature }}</textarea>
+            <span class="aide">Ajoutée à la fin de chaque e-mail : documents, relances et message d'essai. Elle remplace la ligne
+              <code>{societe}</code> qui termine les messages ; si vous y aviez tapé votre signature, retirez-la.</span>
+          </div>
+          <div class="form-group full">
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px">
+              <input type="checkbox" name="email_signature_logo" id="signatureLogo" style="width:auto" onchange="apercuSignature()"
+                     {% if cabinet.email_signature_logo %}checked{% endif %}>
+              Ajouter le logo de la société sous la signature
+            </label>
+            {% if not cabinet.logo_url %}
+            <span class="aide">Aucun logo pour l'instant : importez-le plus haut, dans « Logo ».</span>
+            {% elif not logo_email_v %}
+            <span class="aide" style="color:var(--bad)">Ce logo ne peut pas être repris dans les e-mails : réimportez le fichier plus haut,
+              dans « Logo » (il sera enregistré en PNG).</span>
+            {% endif %}
+          </div>
+          <div class="form-group full">
+            <label>Aperçu de la fin des e-mails</label>
+            {# Fond blanc, comme dans la plupart des messageries ; le logo est celui joint aux e-mails #}
+            <div class="apercu-signature">
+              <div id="apercuSignatureTexte"></div>
+              {% if logo_email_v %}<img id="apercuSignatureLogo" src="{{ BASE }}/logo/logo-courriel.png?{{ logo_email_v }}" alt="Logo des e-mails"
+                   onerror="this.remove(); document.getElementById('apercuSignatureErreur').hidden = false; apercuSignature();">{% endif %}
+              <div id="apercuSignatureVide" class="aide">Aucune signature : les e-mails finissent par le message seul.</div>
+              <div id="apercuSignatureErreur" class="aide" hidden style="color:var(--bad)">Le logo n'a pas pu être préparé pour les e-mails :
+                ils partiront sans lui. Réimportez le fichier plus haut, dans « Logo ».</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
         <h3>Relances automatiques des factures impayées</h3>
         <div class="form-grid trois">
           <div class="form-group full">
@@ -290,6 +334,7 @@
 const LOGO_COTE_MAX = 1200;              // plus grand côté de l'image enregistrée, en pixels
 const LOGO_CLAIR = [246, 241, 228];      // blanc cassé, celui des textes de l'en-tête
 let logoPret = null;                     // image préparée pour le fichier choisi (null : le fichier part tel quel)
+let logoBrut = null;                     // la même, recadrée mais aux couleurs d'origine (pour les e-mails)
 let logoEnCours = Promise.resolve();     // préparation en cours, attendue avant l'envoi
 
 function lireFichier(fichier) {
@@ -356,7 +401,33 @@ async function preparerLogo(adresse, enClair) {
   sortie.getContext('2d').drawImage(toile, x0, y0, lw, lh, 0, 0, lw, lh);
   return { toile: sortie, largeur: lw, hauteur: lh, origine: [w, h], transparent: transparent, fonce: fonce,
            recadre: lw < w * 0.9 || lh < h * 0.9,       // recadrage notable : signalé sous l'aperçu
+           clarte: poids > 0 ? clarte / poids : null,
            clair: !!(enClair && transparent) };
+}
+
+// Version de la signature des e-mails, qui s'affichent sur fond blanc (comme logo.pour_courriel côté serveur) : tirée
+// de l'image recadrée aux couleurs d'origine, réduite à 400 × 120 au plus, posée sur du blanc ; un logo clair à fond
+// transparent y est repassé en olive, sinon il ne se verrait pas.
+function logoPourCourriel(r) {
+  let source = r.toile;
+  if (r.transparent && r.clarte !== null && r.clarte >= 0.75) {
+    source = document.createElement('canvas');
+    source.width = r.largeur; source.height = r.hauteur;
+    const teinte = source.getContext('2d');
+    teinte.drawImage(r.toile, 0, 0);
+    teinte.globalCompositeOperation = 'source-in';      // la couleur ne se pose que sur le dessin
+    teinte.fillStyle = '#3A4030';
+    teinte.fillRect(0, 0, r.largeur, r.hauteur);
+  }
+  const k = Math.min(1, 400 / r.largeur, 120 / r.hauteur);
+  const sortie = document.createElement('canvas');
+  sortie.width = Math.max(1, Math.round(r.largeur * k)); sortie.height = Math.max(1, Math.round(r.hauteur * k));
+  const dessin = sortie.getContext('2d');
+  dessin.fillStyle = '#ffffff';
+  dessin.fillRect(0, 0, sortie.width, sortie.height);
+  dessin.imageSmoothingQuality = 'high';
+  dessin.drawImage(source, 0, 0, sortie.width, sortie.height);
+  return sortie;
 }
 
 // Aperçu du fichier choisi, sur l'olive de l'en-tête. « nouveau » : un fichier vient d'être choisi (la case est alors
@@ -365,10 +436,12 @@ async function apercuLogo(nouveau) {
   const fichier = document.getElementById('logoFile').files[0], zone = document.getElementById('logoEssai');
   const caseClair = document.getElementById('logoClair');
   logoPret = null;
+  logoBrut = null;
   if (!fichier) { zone.hidden = true; return; }
   try {
     const adresse = await lireFichier(fichier);
     let r = await preparerLogo(adresse, false);
+    logoBrut = r;
     if (nouveau) { caseClair.checked = r.fonce; }
     if (caseClair.checked && r.transparent) { r = await preparerLogo(adresse, true); }
     logoPret = r;
@@ -394,10 +467,27 @@ async function uploadLogo() {
   const fd = new FormData();
   // « prepare » : l'image envoyée est déjà recadrée (et passée en clair si la case est cochée) ; le serveur n'y touche pas
   if (prepare) { fd.append('logo_file', prepare, 'logo.png'); fd.append('prepare', '1'); } else { fd.append('logo_file', file); }
+  // Avec lui, la version de la signature des e-mails (sinon le serveur la fabriquera au premier envoi)
+  const courriel = prepare && logoBrut && await new Promise(function (ok) { logoPourCourriel(logoBrut).toBlob(ok, 'image/png'); });
+  if (courriel) { fd.append('logo_courriel', courriel, 'logo-courriel.png'); }
   const res = await fetch('{{ BASE }}/upload-logo', {method: 'POST', body: fd});
   const data = await res.json();
   if (data.ok) { location.reload(); } else { alert('Erreur : ' + (data.error || 'inconnue')); }
 }
+// ── Signature des e-mails : aperçu tenu à jour pendant la saisie ──
+const SOCIETE = {{ (cabinet.raison_sociale or APP_NAME)|tojson }};
+function apercuSignature() {
+  const zone = document.getElementById('signature');
+  if (!zone) { return; }
+  const texte = zone.value.trim().split('{societe}').join(SOCIETE);
+  document.getElementById('apercuSignatureTexte').textContent = texte;
+  const logo = document.getElementById('apercuSignatureLogo');
+  const avecLogo = !!logo && document.getElementById('signatureLogo').checked;
+  if (logo) { logo.style.display = avecLogo ? 'block' : 'none'; }
+  document.getElementById('apercuSignatureVide').style.display = (texte || avecLogo) ? 'none' : 'block';
+}
+apercuSignature();
+
 // Sans logo, les documents affichent le nom de la société : on vide l'adresse du logo et on enregistre les paramètres.
 function retirerLogo(form) {
   if (!confirm('Retirer le logo ? Les documents afficheront le nom de la société à la place.')) { return; }

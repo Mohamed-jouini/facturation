@@ -92,6 +92,16 @@ rapport au modèle officiel en vigueur.
    intervalle, nombre maximal). Le conteneur `relances` fait une passe par jour à partir de 8 h ;
    le bouton « Lancer les relances » de l'échéancier en fait une à la demande. Un client peut
    être exclu des relances depuis sa fiche.
+4. **Signature des e-mails** (même page) : tapée une fois, elle est ajoutée à la fin de chaque
+   e-mail — documents, relances et message d'essai — et remplace la ligne `{societe}` qui termine
+   les messages. La case « Ajouter le logo de la société sous la signature » y joint le logo, et un
+   aperçu montre le résultat. Le message part alors aussi en HTML (texte seul gardé pour les
+   messageries qui ne l'affichent pas). Le logo des e-mails est une version à part, sur fond
+   blanc : petite (400 × 120 pixels au plus, affichée à 200 × 60), aux couleurs d'origine du logo
+   (pas la version claire des documents), un logo clair passé en olive. La page Paramètres la
+   prépare à l'import du logo ; pour un logo déjà en place, le logiciel la fabrique au premier
+   besoin (`logo-courriel.png` dans le dossier des logos). Un logo dans un autre format que PNG
+   ou donné par une adresse `https` n'est pas repris : Paramètres invite à le réimporter.
 
 Les PDF sont fabriqués par Chromium, installé dans l'image Docker : elle est donc nettement plus
 lourde (plusieurs centaines de Mo) et sa première construction plus longue.
@@ -509,10 +519,10 @@ vues_etats.py        état de TVA et exports
 vues_courriel.py     envoi par e-mail et relances
 relances.py          service de relances automatiques, société par société
 icones.py            icônes au trait de l'interface (une seule famille, sans emoji ni fichier externe)
-logo.py              logo d'une société : recadré et passé en clair pour les documents (PNG, sans bibliothèque d'images)
+logo.py              logo d'une société : recadré et passé en clair pour les documents, version des e-mails (PNG, sans bibliothèque d'images)
 tableur.py           fichiers Excel et CSV
 pdf.py               HTML → PDF avec Chromium
-courriel.py          envoi SMTP et modèles de messages
+courriel.py          envoi SMTP, modèles de messages, signature (version HTML avec le logo)
 fichiers.py          contrôle des fichiers envoyés
 montant_lettres.py   montants en lettres
 migrate_sqlite.py    reprise de l'ancienne base SQLite dans l'espace d'une société

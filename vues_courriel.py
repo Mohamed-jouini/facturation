@@ -5,12 +5,20 @@ from flask import flash, g, request
 
 import courriel
 import pdf
-from app import DOC_TYPES, TYPES_AUTO, app, config_smtp, db, get_societe, go, journal, one, q, rows
+from app import (APP_NAME, DOC_TYPES, TYPES_AUTO, app, config_smtp, db, get_societe, go, journal, logo_courriel,
+                 one, q, rows)
 from vues_documents import DOC_SELECT, EPS, load_doc, modele_courriel, nom_pdf, pdf_document
 
 
 def _auteur():
     return g.user['username'] if g.get('user') else 'automate'
+
+
+def signature():
+    """Signature ajoutée à la fin de chaque e-mail (Paramètres → E-mail) : son texte, et le logo si la case est cochée."""
+    soc = get_societe()
+    texte = courriel.remplir(soc['email_signature'], {'societe': soc['raison_sociale'] or APP_NAME}).strip()
+    return {'texte': texte, 'logo': logo_courriel() if soc['email_signature_logo'] else None}
 
 
 def _noter(doc_id, genre, destinataires, objet, erreur=''):
@@ -41,7 +49,7 @@ def envoyer_document(doc, genre='document', destinataires=None, objet=None, mess
     try:
         fichier = pdf_document(doc)
         courriel.envoyer(config_smtp(), a, objet, message,
-                         pieces=[(nom_pdf(doc), fichier, 'application/pdf')], cci=cci)
+                         pieces=[(nom_pdf(doc), fichier, 'application/pdf')], cci=cci, signature=signature())
     except pdf.PdfIndisponible as e:
         erreur = f'PDF indisponible : {e}'
     except courriel.CourrielErreur as e:
@@ -198,7 +206,7 @@ def envoyer_essai(texte_adresse):
     objet = f"Essai d'envoi — {soc['raison_sociale'] or 'Facturna'}"
     try:
         courriel.envoyer(config_smtp(), a, objet,
-                         "Ce message confirme que l'envoi d'e-mails depuis Facturna fonctionne.\n")
+                         "Ce message confirme que l'envoi d'e-mails depuis Facturna fonctionne.", signature=signature())
     except courriel.CourrielErreur as e:
         _noter(None, 'test', a, objet, str(e))
         flash(f"Essai non envoyé : {e}", 'error')

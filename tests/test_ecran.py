@@ -89,7 +89,15 @@ def image_png(largeur, hauteur, rvba):
 LOGO = image_png(480, 96, (221, 187, 124, 255))
 LOGO_INTEGRE = 'data:image/png;base64,' + base64.b64encode(LOGO).decode()
 r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(LOGO), 'logo.png')}, content_type='multipart/form-data')
-integrer_logo = lambda page: re.sub(r'src="/logo/logo\.png\?v=\d+p?"', f'src="{LOGO_INTEGRE}"', page)   # noqa: E731
+# Signature des e-mails : mise en forme, logo à sa gauche — le modèle « logo | nom, fonction, coordonnées », avec une longue dernière ligne
+post(c, '/parametres/email', {'email_signature_position': 'gauche', 'email_signature_html': (
+    '<b><i><span style="font-family:Garamond,serif;color:#1F3864;font-size:10pt">Prénom Nom</span></i></b>'
+    '<div><i>Responsable commercial</i></div><div>Mobile : +216 00 000 000 – E-mail : commercial@exemple-distribution.tn</div>')})
+SIGNATURE_ZONE = ('<span style="color:#1f3864;font-family:Garamond,Georgia,\'Times New Roman\',serif;font-size:13px"><b><i>Prénom Nom</i></b></span>'
+                  '<br><i>Responsable commercial</i><br>Mobile : +216 00 000 000 – E-mail : commercial@exemple-distribution.tn')
+LOGO_COURRIEL = 'data:image/png;base64,' + base64.b64encode(c.get('/logo/logo-courriel.png').data).decode()   # le logo des e-mails (aperçu de la signature)
+integrer_logo = lambda page: re.sub(r'src="/logo/logo-courriel\.png\?[^"]*"', f'src="{LOGO_COURRIEL}"',   # noqa: E731
+                                    re.sub(r'src="/logo/logo\.png\?v=\d+p?"', f'src="{LOGO_INTEGRE}"', page))
 pf = b.plateforme()
 anonyme = A.app.test_client()
 check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1
@@ -289,6 +297,84 @@ LOGO_ESSAI = '<script>(async function () {' + RELEVE + r"""
   noter(r);
 })();</script>"""
 
+# Signature des e-mails (Paramètres) : la zone de saisie mise en forme, l'aperçu avec le logo à gauche du texte, puis
+# le parcours — un collage passe par le serveur (ici remplacé par une réponse toute faite) avant d'entrer dans la zone,
+# les boutons mettent en forme, la signature rejoint le formulaire à l'envoi.
+SIGNATURE_ESSAI = '<script>(async function () {' + RELEVE + r"""
+  var d = document, r = {};
+  function boite(e) { var z = e.getBoundingClientRect(); return [Math.round(z.left), Math.round(z.top), Math.round(z.right), Math.round(z.bottom)]; }
+  function attendre(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  function curseurALaFin(e) { var s = getSelection(); s.selectAllChildren(e); s.collapseToEnd(); }
+  try {
+    var zone = d.getElementById('signature'), apercu = d.getElementById('apercuSignature'), champ = d.getElementById('signatureHtml');
+    var choix = d.getElementById('signaturePosition'), boutons = d.querySelectorAll('.outils-signature button');
+    // 1. Telle qu'enregistrée : la zone de saisie, et l'aperçu — le bloc des e-mails, logo à gauche du texte
+    var img = apercu.querySelector('img'), cases = apercu.querySelectorAll('td');
+    await attendre(300);                                    // le temps que le logo de l'aperçu soit lu
+    r.zone = { html: zone.innerHTML, police: getComputedStyle(zone).fontFamily, taille: getComputedStyle(zone).fontSize, modifiable: zone.isContentEditable,
+               champ: [champ.disabled, champ.name], position: choix.value, boutons: Array.prototype.map.call(boutons, function (b) { return b.textContent.trim(); }) };
+    r.apercu = { logo: boite(img), texte: boite(cases[1]), cadre: boite(apercu), image: [img.naturalWidth, img.naturalHeight],
+                 bordure: getComputedStyle(cases[1]).borderBottomWidth, tableau: Math.round(apercu.querySelector('table').getBoundingClientRect().width),
+                 lignes: cases[1].innerHTML.split('<br>').length, gras: getComputedStyle(cases[1].querySelector('b')).fontWeight,
+                 lien: [cases[1].querySelector('a').getAttribute('href'), getComputedStyle(cases[1].querySelector('a')).textDecorationLine],
+                 sansErreur: d.getElementById('apercuSignatureErreur').hidden, vide: d.getElementById('apercuSignatureVide').hidden };
+    r.hors = releve().n;
+    // 2. Collage d'un texte mis en forme : envoyé au serveur sans ses commentaires, styles ni images ; la réponse entre dans la zone
+    var demandes = [];
+    window.fetch = async function (adresse, o) {
+      demandes.push({ adresse: adresse, methode: o.method, html: o.body.get('html'), position: o.body.get('position') });
+      var n = demandes.length;
+      return { ok: true, json: async function () { return { html: n === 1 ? '<b>Collé</b><br>Deuxième ligne' : 'relu', images: n === 1, apercu: '<div>aperçu ' + n + '</div>' }; } };
+    };
+    zone.innerHTML = ''; zone.focus(); curseurALaFin(zone);
+    var presse = new DataTransfer();
+    presse.setData('text/html', '<html><head><style>p { color: red }</style></head><body><!--StartFragment--><p><b>Collé</b></p>'
+                                + '<img src="data:image/png;base64,AAAA"><p>Deuxième ligne</p><!--EndFragment--></body></html>');
+    presse.setData('text/plain', 'Collé\nDeuxième ligne');
+    zone.dispatchEvent(new ClipboardEvent('paste', { clipboardData: presse, bubbles: true, cancelable: true }));
+    await attendre(900);                                    // réponse du serveur, puis aperçu demandé 0,3 s après
+    r.collage = { demande: demandes[0], zone: zone.innerHTML, note: !d.getElementById('signatureImages').hidden, demandes: demandes.length,
+                  suite: demandes[1] && demandes[1].html, apercu: apercu.innerHTML };
+    // 3. Serveur injoignable : le texte seul du collage est repris
+    var relais = window.fetch;
+    window.fetch = function () { return Promise.reject(new Error('panne')); };
+    zone.innerHTML = ''; zone.focus(); curseurALaFin(zone);
+    zone.dispatchEvent(new ClipboardEvent('paste', { clipboardData: presse, bubbles: true, cancelable: true }));
+    await attendre(500);
+    r.panne = zone.innerText.replace(/\s+/g, ' ').trim();
+    window.fetch = relais;
+    // Collage d'une image seule : rien n'entre dans la zone, et la page dit d'où vient le logo
+    zone.innerHTML = 'Texte en place'; curseurALaFin(zone);
+    var image = new DataTransfer();
+    image.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'logo.png', { type: 'image/png' }));
+    d.getElementById('signatureImages').hidden = true;
+    zone.dispatchEvent(new ClipboardEvent('paste', { clipboardData: image, bubbles: true, cancelable: true }));
+    await attendre(100);
+    r.image = { zone: zone.innerHTML, note: !d.getElementById('signatureImages').hidden, demandes: demandes.length };
+    // 4. Boutons : gras sur la sélection ; « Retirer la mise en forme » sans sélection porte sur toute la signature
+    zone.innerHTML = 'Prénom Nom<div><i>Fonction</i></div>'; zone.focus();
+    var plage = d.createRange(); plage.selectNodeContents(zone.firstChild);
+    getSelection().removeAllRanges(); getSelection().addRange(plage);
+    boutons[0].click();
+    r.gras = zone.innerHTML;
+    curseurALaFin(zone); boutons[3].click();
+    r.retire = zone.innerHTML;
+    // 5. Envoi du formulaire : la signature le rejoint (champ caché, inactif jusque-là)
+    zone.innerHTML = '<i>À enregistrer</i>';
+    var formulaire = zone.closest('form');
+    formulaire.addEventListener('submit', function (e) { e.preventDefault(); });
+    formulaire.dispatchEvent(new Event('submit', { cancelable: true }));
+    r.envoi = { actif: !champ.disabled, valeur: champ.value, adresse: formulaire.getAttribute('action') };
+    // 6. Place du logo changée : l'aperçu est redemandé avec elle ; zone vidée : le texte d'exemple revient
+    choix.value = 'dessous'; choix.dispatchEvent(new Event('change'));
+    await attendre(200);
+    r.position = demandes[demandes.length - 1].position;
+    zone.innerHTML = '<br>'; zone.dispatchEvent(new Event('input'));
+    r.vide = { html: zone.innerHTML, exemple: getComputedStyle(zone, '::before').content.slice(0, 12) };
+  } catch (e) { r.erreur = String(e && e.stack || e); }
+  noter(r);
+})();</script>"""
+
 # La feuille telle que l'écran la montre, en millimètres : sa taille, le pied de page par rapport à son bord bas, la
 # hauteur du corps (marge du haut, contenu, place du pied), le resserrement choisi par le script de la page (--serre),
 # la hauteur d'une ligne du tableau, l'espace entre la fin du document et le pied, et ce que l'écran dit du nombre de pages.
@@ -374,6 +460,7 @@ PNG_ESSAI = '<script>(async function () {' + RELEVE + (r"""
 ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?type=facture'], LIGNE, 380, 560),
           'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
           'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
+          'signature': (pages['/parametres'], SIGNATURE_ESSAI, 380, 560), 'signature large': (pages['/parametres'], SIGNATURE_ESSAI, 1100, 700),
           'imprime': (IMPRIME, IMPRESSION, 900, 700), 'feuille 12': (IMPRIME_12, FEUILLE_ESSAI, 900, 700),
           'feuille 40': (IMPRIME_40, FEUILLE_ESSAI, 900, 700), 'png': (pages['/compte'], PNG_ESSAI, 380, 200)}
 
@@ -554,6 +641,46 @@ check('logo : case décochée, il part recadré dans ses couleurs',
 x = e.get('actuel') or {}
 check("logo : le logo en place est montré sur l'olive de l'en-tête, avec le bouton pour le retirer",
       x.get('taille') == [220, 66] and x.get('fond') == OLIVE and x.get('retirer') is True, x)
+
+# ═══ Signature des e-mails : zone de saisie mise en forme, logo à gauche du texte, collage direct ═══
+for nom, largeur in (('signature large', 1100), ('signature', 380)):
+    e = mesures.get(f'essai|{nom}') or {}
+    ou = 'ordinateur' if largeur > 500 else 'téléphone'
+    check(f'signature ({ou}) : aucune erreur pendant les essais', e != {} and 'erreur' not in e, e.get('erreur', e))
+    x = e.get('zone') or {}
+    check(f'signature ({ou}) : la zone de saisie montre la signature enregistrée avec sa mise en forme, comme dans un e-mail (Arial 14 px)',
+          x.get('html') == SIGNATURE_ZONE and x.get('modifiable') is True and x.get('police', '').startswith('Arial') and x.get('taille') == '14px'
+          and x.get('champ') == [True, 'email_signature_html'] and x.get('position') == 'gauche'
+          and x.get('boutons') == ['G', 'I', 'S', 'Retirer la mise en forme'], x)
+    x = e.get('apercu') or {}
+    logo_, texte_, cadre_ = x.get('logo') or [0] * 4, x.get('texte') or [0] * 4, x.get('cadre') or [0] * 4
+    check(f"signature ({ou}) : l'aperçu est le bloc des e-mails — le logo (170 × 34) à gauche du texte, à la même hauteur, sans les traits "
+          "des tableaux du logiciel, rien ne dépasse",
+          x.get('image') == [240, 48] and logo_[2] - logo_[0] == 170 and logo_[3] - logo_[1] == 34 and 0 < texte_[0] - logo_[2] <= 16
+          and abs((logo_[1] + logo_[3]) - (texte_[1] + texte_[3])) <= 2 and texte_[2] <= cadre_[2] and logo_[0] >= cadre_[0]
+          and x.get('bordure') == '0px' and x.get('tableau', 9999) <= cadre_[2] - cadre_[0] and x.get('sansErreur') is True
+          and x.get('vide') is True and e.get('hors') == 0, (x, e.get('hors')))
+    check(f"signature ({ou}) : dans l'aperçu, trois lignes, le nom en gras, l'adresse e-mail devenue un lien souligné",
+          x.get('lignes') == 3 and x.get('gras') == '700' and x.get('lien') == ['mailto:commercial@exemple-distribution.tn', 'underline'], x)
+    x = e.get('collage') or {}
+    demande = x.get('demande') or {}
+    check(f'signature ({ou}) : un collage part au serveur sans ses commentaires, styles ni images, et sa réponse entre dans la zone ; '
+          "les images sont signalées, l'aperçu suit",
+          demande.get('adresse') == '/parametres/signature' and demande.get('methode') == 'POST' and demande.get('position') == 'gauche'
+          and '<b>Collé</b>' in demande.get('html', '') and not re.search(r'<style|StartFragment|data:image', demande.get('html', 'data:image'))
+          and x.get('zone') == '<b>Collé</b><br>Deuxième ligne' and x.get('note') is True and x.get('demandes') == 2
+          and x.get('suite') == '<b>Collé</b><br>Deuxième ligne' and x.get('apercu') == '<div>aperçu 2</div>', x)
+    check(f'signature ({ou}) : serveur injoignable pendant un collage — le texte seul est repris ; image collée seule — rien ne change, '
+          "et la page dit d'où vient le logo",
+          e.get('panne') == 'Collé Deuxième ligne' and e.get('image') == {'zone': 'Texte en place', 'note': True, 'demandes': 2},
+          (e.get('panne'), e.get('image')))
+    check(f'signature ({ou}) : « G » met la sélection en gras ; « Retirer la mise en forme », sans sélection, porte sur toute la signature',
+          e.get('gras') == '<b>Prénom Nom</b><div><i>Fonction</i></div>' and e.get('retire') == 'Prénom Nom<div>Fonction</div>',
+          (e.get('gras'), e.get('retire')))
+    check(f"signature ({ou}) : à l'envoi du formulaire, la signature le rejoint ; la place du logo changée, l'aperçu est redemandé ; "
+          "zone vidée, le texte d'exemple revient",
+          e.get('envoi') == {'actif': True, 'valeur': '<i>À enregistrer</i>', 'adresse': '/parametres/email'} and e.get('position') == 'dessous'
+          and (e.get('vide') or {}).get('html') == '' and 'Prénom Nom' in (e.get('vide') or {}).get('exemple', ''), (e.get('envoi'), e.get('position'), e.get('vide')))
 
 e = mesures.get('essai|imprime') or {}
 check("document imprimé : le logo seul dans l'en-tête, sans le nom dessous, à sa place (80 × 24 mm à 17 mm du bord)",

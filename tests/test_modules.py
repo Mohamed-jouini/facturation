@@ -458,10 +458,222 @@ grand = png_essai(900, 250, 6, 8, [BLANC * 100 + ROUGE * 700 + BLANC * 100 if 25
 png, l, h = logo.pour_courriel(grand)
 check('logo des e-mails : une grande image est recadrée puis réduite pour tenir dans 400 × 120 (700 × 200 → 350 × 100)',
       (l, h) == (350, 100) and couleurs(png) == (350, 100, {ROUGE}) and len(png) < 5000, (l, h, len(png)))
-check('logo des e-mails : affiché à 200 × 60 au plus, proportions gardées',
-      'width="200" height="60"' in courriel.page_html('x', '', 'c', 400, 120)
-      and 'width="180" height="60"' in courriel.page_html('x', '', 'c', 300, 100)
-      and 'width="20" height="8"' in courriel.page_html('x', '', 'c', 20, 8))
+check('logo des e-mails : affiché à 200 × 60 au plus sous la signature, à 170 × 60 au plus à sa gauche, proportions gardées',
+      'width="200" height="60"' in courriel.bloc_signature([], ('cid:c', 400, 120), 'dessous')
+      and 'width="180" height="60"' in courriel.bloc_signature([], ('cid:c', 300, 100), 'dessous')
+      and 'width="20" height="8"' in courriel.bloc_signature([], ('cid:c', 20, 8), 'dessous')
+      and 'width="170" height="51"' in courriel.bloc_signature(courriel.lignes_texte('x'), ('cid:c', 400, 120), 'gauche')
+      and 'width="20" height="8"' in courriel.bloc_signature(courriel.lignes_texte('x'), ('cid:c', 20, 8), 'gauche'))
+
+# ── Signature mise en forme : ce qu'un collage devient (Word / Outlook, page web, zone de saisie de Paramètres) ──
+S = courriel.Style
+GARAMOND = "Garamond,Georgia,'Times New Roman',serif"
+# Presse-papiers de Word / Outlook : un document entier — styles dans l'en-tête, tableau, logo en image locale (et en
+# dessin VML dans un commentaire), paragraphes « MsoNormal », espaces insécables
+WORD = r'''<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"
+xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta http-equiv=Content-Type content="text/html; charset=utf-8">
+<meta name=Generator content="Microsoft Word 15">
+<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/></o:OfficeDocumentSettings></xml><![endif]-->
+<style>
+<!--
+ p.MsoNormal, li.MsoNormal, div.MsoNormal
+	{mso-style-unhide:no; margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;}
+a:link, span.MsoHyperlink {mso-style-priority:99; color:#0563C1; text-decoration:underline;}
+-->
+</style>
+</head>
+<body lang=FR link="#0563C1" vlink="#954F72" style='tab-interval:35.4pt'>
+<!--StartFragment-->
+<table class=MsoNormalTable border=0 cellspacing=0 cellpadding=0 style='border-collapse:collapse;mso-yfti-tbllook:1184'>
+ <tr style='mso-yfti-irow:0;mso-yfti-firstrow:yes;mso-yfti-lastrow:yes'>
+  <td width=189 valign=top style='width:141.5pt;padding:0cm 5.4pt 0cm 5.4pt'>
+  <p class=MsoNormal><span style='mso-no-proof:yes'><!--[if gte vml 1]><v:shape id="Image_x0020_1" o:spid="_x0000_i1025"
+   type="#_x0000_t75" style='width:123.75pt;height:20.25pt;visibility:visible'>
+   <v:imagedata src="file:///C:/Users/x/AppData/Local/Temp/msohtmlclip1/01/clip_image001.png" o:title=""/>
+  </v:shape><![endif]--><![if !vml]><img width=165 height=27
+  src="file:///C:/Users/x/AppData/Local/Temp/msohtmlclip1/01/clip_image002.png" v:shapes="Image_x0020_1"><![endif]></span><o:p></o:p></p>
+  </td>
+  <td width=415 valign=top style='width:311.5pt;padding:0cm 5.4pt 0cm 5.4pt'>
+  <p class=MsoNormal><b><i><span style='font-size:10.0pt;font-family:"Garamond",serif;
+  color:#1F3864;mso-fareast-language:FR'>Pr&eacute;nom Nom<o:p></o:p></span></i></b></p>
+  <p class=MsoNormal><i><span style='font-size:9.0pt;font-family:"Garamond",serif;
+  color:#1F3864'>Sales Manager<o:p></o:p></span></i></p>
+  <p class=MsoNormal><i><span style='font-size:9.0pt;font-family:"Garamond",serif;
+  color:#1F3864'>Mobile: +216 00 000 000 &#8211; Email:<span style='mso-spacerun:yes'>&nbsp; </span></span></i><span
+  class=MsoHyperlink><span style='font-size:9.0pt'><a href="mailto:commercial@exemple.tn">commercial@exemple.tn</a></span></span><o:p></o:p></p>
+  </td>
+ </tr>
+</table>
+<p class=MsoNormal><o:p>&nbsp;</o:p></p>
+<!--EndFragment-->
+</body>
+</html>'''
+lignes, images = courriel.lire_signature(WORD)
+ITALIQUE_BLEU = S(italique=True, couleur='#1f3864', police=GARAMOND, taille='12px')
+check('signature collée depuis Word / Outlook : trois lignes ; gras, italique, couleur, police et taille gardés ; tableau, logo et '
+      'styles de Word laissés (le logo est signalé)',
+      images and lignes == [[('Prénom Nom', S(gras=True, italique=True, couleur='#1f3864', police=GARAMOND, taille='13px'))],
+                            [('Sales Manager', ITALIQUE_BLEU)],
+                            [('Mobile: +216 00 000 000 – Email:\xa0 ', ITALIQUE_BLEU), ('commercial@exemple.tn', S(taille='12px'))]], lignes)
+h = courriel.signature_html(lignes)
+check('signature : réécrite de bout en bout (span, b, i, br), sans lien dans la zone de saisie',
+      h == (f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:13px"><b><i>Prénom Nom</i></b></span><br>'
+            f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:12px"><i>Sales Manager</i></span><br>'
+            f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:12px"><i>Mobile: +216 00 000 000 – Email:\xa0 </i></span>'
+            '<span style="font-size:12px">commercial@exemple.tn</span>'), h)
+check("signature : à l'envoi, l'adresse e-mail écrite devient un lien",
+      courriel.signature_html(lignes, liens=True).endswith(
+          '<a href="mailto:commercial@exemple.tn"><span style="font-size:12px">commercial@exemple.tn</span></a>'))
+check("signature : relue, elle est réécrite à l'identique ; son texte seul suit les mêmes lignes",
+      courriel.signature_html(courriel.lire_signature(h)[0]) == h and not courriel.lire_signature(h)[1]
+      and courriel.signature_texte(lignes) == 'Prénom Nom\nSales Manager\nMobile: +216 00 000 000 – Email:\xa0 commercial@exemple.tn'
+      and courriel.mise_en_forme(lignes))
+check("signature collée : dans l'e-mail, sa plus petite taille sert de base (chaque ligne garde l'interligne de son texte) ; "
+      "dès qu'un passage n'a pas de taille, c'est celle des messages",
+      'font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.4;color:#3A4030">' in courriel.bloc_signature(lignes, ('cid:c', 400, 120), 'gauche')
+      and courriel.bloc_signature(lignes, None, 'gauche').startswith('<div style="font-size:12px;line-height:1.4;color:#3A4030">')
+      and courriel.bloc_signature(lignes + [[('sans taille', S())]], None).startswith('<div style="font-size:14px;line-height:1.4;color:#3A4030">'))
+
+# Copie depuis une page web : le navigateur écrit les styles calculés dans chaque élément
+WEB = ('<meta charset="utf-8"><div style="color: rgb(34, 34, 34); font-family: Arial, Helvetica, sans-serif; font-size: small; '
+       'font-style: normal; font-weight: 400; background-color: rgb(255, 255, 255);"><b style="font-weight: 700;">Prénom Nom</b></div>'
+       '<div style="color: rgb(34, 34, 34); font-family: Georgia, serif; font-size: 13px;"><i>Directeur commercial</i></div>'
+       '<div style="color: rgb(232, 234, 237); font-size: 12pt;">Tél. : 71 000 000 — <a href="https://www.exemple.tn/" '
+       'style="color: rgb(17, 85, 204); text-decoration-line: underline;" target="_blank">www.exemple.tn</a> — '
+       '<a href="https://exemple.tn/rdv" style="color: rgb(17, 85, 204);">Prendre rendez-vous</a>.</div>')
+lignes, images = courriel.lire_signature(WEB)
+check('signature collée depuis une page web : styles lus ; police habituelle et couleur trop claire pour un fond blanc non reprises',
+      not images and lignes[0] == [('Prénom Nom', S(gras=True, couleur='#222222'))]
+      and lignes[1] == [('Directeur commercial', S(italique=True, couleur='#222222', police="Georgia,'Times New Roman',serif", taille='13px'))]
+      and lignes[2][0] == ('Tél. : 71 000 000 — ', S(taille='16px')), lignes)
+check("signature : un lien dont le texte est l'adresse même se déduit du texte ; un lien au texte libre est gardé",
+      lignes[2][1] == ('www.exemple.tn', S(souligne=True, couleur='#1155cc', taille='16px'))
+      and lignes[2][3] == ('Prendre rendez-vous', S(couleur='#1155cc', taille='16px', lien='https://exemple.tn/rdv'))
+      and '<a href="http://www.exemple.tn"><span style="color:#1155cc;font-size:16px"><u>www.exemple.tn</u></span></a>'
+      in courriel.signature_html(lignes, liens=True)
+      and courriel.signature_texte(lignes).endswith('— www.exemple.tn — Prendre rendez-vous (https://exemple.tn/rdv).'), lignes[2])
+h = courriel.signature_html(lignes)
+check("signature d'une page web : relue, réécrite à l'identique", courriel.signature_html(courriel.lire_signature(h)[0]) == h, h)
+
+# Signature copiée depuis Gmail (ou LibreOffice) : l'ancienne balise « font » — couleur, police, taille de 1 à 7
+lignes, images = courriel.lire_signature(
+    '<div dir="ltr"><table cellspacing="0" cellpadding="0" border="0"><tbody><tr>'
+    '<td style="padding-right:12px;vertical-align:middle"><img src="https://exemple.tn/logo.png" width="96" height="28"></td>'
+    '<td style="vertical-align:middle"><div><b><i><font color="#1f3864" face="garamond, times new roman, serif">Prénom Nom</font></i></b></div>'
+    '<div><i><font color="#1f3864" face="garamond, times new roman, serif" size="1">Sales Manager</font></i></div>'
+    '<div><font size="2"><i style="color:rgb(31,56,100);font-family:garamond,&quot;times new roman&quot;,serif">Mobile : +216 00 000 000 – </i>'
+    '<a href="mailto:commercial@exemple.tn" target="_blank">commercial@exemple.tn</a></font> <font size="9">x</font><font size="4">y</font></div>'
+    '</td></tr></tbody></table></div>')
+GARAMOND_GMAIL = "garamond,Georgia,'Times New Roman',serif"
+check('signature collée depuis Gmail : couleur, police et taille de la balise « font » lues (taille 1 → 10 px, 2 → 13 px, 4 → 18 px)',
+      images and lignes == [[('Prénom Nom', S(gras=True, italique=True, couleur='#1f3864', police=GARAMOND_GMAIL))],
+                            [('Sales Manager', S(italique=True, couleur='#1f3864', police=GARAMOND_GMAIL, taille='10px'))],
+                            [('Mobile : +216 00 000 000 – ', S(italique=True, couleur='#1f3864', police=GARAMOND_GMAIL, taille='13px')),
+                             ('commercial@exemple.tn', S(taille='13px')), (' x', S()), ('y', S(taille='18px'))]], lignes)
+
+# Ce que renvoie la zone de saisie après une frappe : une ligne par « div », « <div><br></div> » pour une ligne vide
+lignes, _ = courriel.lire_signature('Prénom Nom<div><b>Service</b> facturation</div><div><br></div><div><br></div>'
+                                    '<div>{societe}&nbsp; <i>Tunis</i><br></div><div><br></div>')
+check('signature tapée : une ligne par paragraphe, une seule ligne vide de suite, aucune à la fin, espace insécable gardée',
+      lignes == [[('Prénom Nom', S())], [('Service', S(gras=True)), (' facturation', S())], [],
+                 [('{societe}\xa0 ', S()), ('Tunis', S(italique=True))]]
+      and courriel.signature_html(lignes) == 'Prénom Nom<br><b>Service</b> facturation<br><br>{societe}\xa0 <i>Tunis</i>'
+      and courriel.signature_texte(lignes) == 'Prénom Nom\nService facturation\n\n{societe}\xa0 Tunis', lignes)
+remplie = courriel.remplir_signature(lignes, {'societe': 'Dupont & <Fils>'})
+check('signature : {societe} remplacé, le nom échappé comme tout le texte',
+      courriel.signature_html(remplie).endswith('Dupont &amp; &lt;Fils&gt;\xa0 <i>Tunis</i>'), courriel.signature_html(remplie))
+lignes = courriel.lignes_texte('  Prénom <b>Nom</b> & Cie  \r\n\n\n\nTél.\t: 71 000 000\nwww.exemple.tn, a@b.tn. Voir http://x.tn/a?b=1&c=2.\n\n')
+check('signature en texte simple : rien n’est interprété ; adresses de sites et d’e-mail liées à l’envoi, sans la ponctuation qui les suit',
+      not courriel.mise_en_forme(lignes) and courriel.signature_texte(lignes) ==
+      'Prénom <b>Nom</b> & Cie\n\nTél. : 71 000 000\nwww.exemple.tn, a@b.tn. Voir http://x.tn/a?b=1&c=2.'
+      and courriel.signature_html(lignes, liens=True) ==
+      'Prénom &lt;b&gt;Nom&lt;/b&gt; &amp; Cie<br><br>Tél. : 71 000 000<br><a href="http://www.exemple.tn">www.exemple.tn</a>, '
+      '<a href="mailto:a@b.tn">a@b.tn</a>. Voir <a href="http://x.tn/a?b=1&amp;c=2">http://x.tn/a?b=1&amp;c=2</a>.',
+      courriel.signature_html(lignes, liens=True))
+check('signature : couleurs, polices et tailles ramenées à une écriture unique',
+      [courriel._couleur(v) for v in ('#1F3864', '#abc', 'rgb(31, 56, 100)', 'rgba(31,56,100,0.9)', 'rgba(0,0,0,0)', 'navy', 'white',
+                                     '#3A4030', 'windowtext', 'expression(alert(1))')]
+      == ['#1f3864', '#aabbcc', '#1f3864', '#1f3864', None, '#000080', '', '', None, None]
+      and [courriel._police(v) for v in ('"Garamond",serif', 'Calibri', 'Arial, Helvetica, sans-serif', "'Times New Roman'", 'serif',
+                                        '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', 'x;}</style>', 'inherit')]
+      == [GARAMOND, 'Calibri,Arial,Helvetica,sans-serif', '', "'Times New Roman',Georgia,serif", "Georgia,'Times New Roman',serif",
+          "'Segoe UI',Arial,Helvetica,sans-serif", None, None]
+      and [courriel._taille(v) for v in ('10.0pt', '9pt', '13px', '10.5pt', '14px', '2px', '999px', '1.2em', 'small', '12')]
+      == ['13px', '12px', '13px', '', '', '9px', '28px', None, None, None])
+
+
+def conforme(h):
+    """Vrai si le HTML d'une signature ne contient que les balises écrites par courriel.py, sous leur seule forme
+    permise : tout le reste doit avoir été laissé de côté, ou échappé comme du texte."""
+    for balise in re.findall(r'<[^>]*>', h):
+        if balise in ('<br>', '<b>', '</b>', '<i>', '</i>', '<u>', '</u>', '</span>', '</a>'):
+            continue
+        if re.fullmatch(r'<span style="(color:#[0-9a-f]{6})?;?(font-family:[A-Za-z0-9 ,\'\-]+)?;?(font-size:\d{1,2}px)?">', balise):
+            continue
+        if re.fullmatch(r'<a href="(https?://|mailto:|tel:)[^"<>\s]*">', balise, re.I):
+            continue
+        return False
+    reste = re.sub(r'<[^>]*>', '', h)
+    return '<' not in reste and '>' not in reste and '"' not in reste
+
+
+MASQUE = '<p style="display:none">caché</p><div style="visibility:hidden">caché</div><span style="mso-hide:all">caché</span>x'
+HOSTILES = [
+    MASQUE, '<script>alert(1)</script>x', '<img src=x onerror=alert(1)>x', '<b onclick="alert(1)" style="x:expression(alert(1))">x</b>',
+    '<a href="javascript:alert(1)">x</a>', '<a href="JaVaScRiPt:alert(1)">x</a>', '<a href=" javascript:alert(1)">x</a>',
+    '<a href="java\tscript:alert(1)">x</a>', '<a href="data:text/html,<script>alert(1)</script>">x</a>', '<a href="vbscript:x">x</a>',
+    '<a href="https://exemple.tn/&quot;onmouseover=&quot;alert(1)">x</a>', "<a href=\"https://exemple.tn/'onmouseover='alert(1)\">x</a>",
+    '<a href="https://exemple.tn/" onclick=alert(1) style="position:fixed;top:0;left:0;width:100%;height:100%">clic</a>',
+    '<a href="https://ami@pirate.tn/">x</a>', '<a href="//pirate.tn/">x</a>', '<a href="mailto:a@b.tn\r\nBcc:c@d.tn">x</a>',
+    '<span style="color:red;background:url(javascript:alert(1))">x</span>', '<span style="font-family:x;}</style><script>alert(1)</script>">x</span>',
+    '<span style="font-family:&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">x</span>', '<span style="color:#fff&quot;&gt;&lt;script&gt;">x</span>',
+    '<span style="font-size:999999px;position:fixed;display:block">x</span>', '<font color="red&quot; onmouseover=&quot;alert(1)" face="x&quot;&gt;">x</font>',
+    '<svg onload=alert(1)><text>x</text></svg>y', '<math><mtext><script>alert(1)</script></mtext></math>y',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>y', '<object data="x"></object><embed src=x>y', '<style>@import "x";</style>y',
+    '<link rel=stylesheet href=x><meta http-equiv=refresh content="0;url=x"><base href="//pirate.tn">y', '<form action=x><input name=a><button>b</button></form>y',
+    '<<script>script>alert(1)<</script>/script>', '<scr<script>ipt>alert(1)</scr</script>ipt>', '<!--><script>alert(1)</script>-->x',
+    '<![CDATA[<script>alert(1)</script>]]>x', '&lt;script&gt;alert(1)&lt;/script&gt;', '&#60;img src=x onerror=alert(1)&#62;', '\x00<script>alert(1)</script>x',
+    '<b><i><u><span style="color:red"><a href="https://exemple.tn">x', '</b></i></span></a></div></table>x', '<a href="https://exemple.tn"><a href="javascript:x">x</a></a>',
+    '"><script>alert(1)</script>', "'><img src=x onerror=alert(1)>", '<textarea><b>x</b></textarea><title>t</title>y',
+]
+sorties = [(source, courriel.signature_html(courriel.remplir_signature(courriel.lire_signature(source)[0], {'societe': '<script>'}), liens=True))
+           for source in HOSTILES]
+check('signature : aucun contenu hostile ne passe — ni script, ni image, ni attribut, ni adresse « javascript: » ; seules restent '
+      'les balises écrites par le logiciel', all(conforme(h) for _, h in sorties), [x for x in sorties if not conforme(x[1])][:3])
+check('signature : le contenu masqué ou hors texte (script, style, formulaire, image) est laissé de côté, le texte visible gardé',
+      dict(sorties)['<script>alert(1)</script>x'] == 'x' and dict(sorties)['<img src=x onerror=alert(1)>x'] == 'x'
+      and dict(sorties)[MASQUE] == 'x' and dict(sorties)['<style>@import "x";</style>y'] == 'y'
+      and dict(sorties)['&lt;script&gt;alert(1)&lt;/script&gt;'] == '&lt;script&gt;alert(1)&lt;/script&gt;'
+      and dict(sorties)['<a href="javascript:alert(1)">x</a>'] == 'x' and dict(sorties)['<a href="https://ami@pirate.tn/">x</a>'] == 'x',
+      [dict(sorties)[source] for source in HOSTILES[:3]])
+debut = time.time()
+grandes = [courriel.lire_signature(source)[0] for source in ('<b>' * 100000 + 'x' + '</b>' * 100000, '</b>' * 75000, '<div>' * 60000 + 'x',
+                                                             'mot ' * 75000, 'a<br>' * 60000, '<a href="' + 'x' * 290000,
+                                                             '<!--' + 'x' * 290000, '<p>ligne</p>' * 40)]
+check('signature : bornée à 20 lignes et 1 000 caractères, même pour une source énorme ou très emboîtée, lue en quelques secondes',
+      all(len(l) <= 20 and sum(len(t) for ligne in l for t, _ in ligne) <= 1000 for l in grandes) and len(grandes[4]) == 20
+      and len(grandes[7]) == 20 and sum(len(t) for t, _ in grandes[3][0]) == 999 and time.time() - debut < 15,
+      ([len(l) for l in grandes], round(time.time() - debut, 1)))
+
+# Fin d'un e-mail : la signature et le logo, à gauche du texte (tableau) ou dessous
+lignes = courriel.lire_signature('<b>Prénom Nom</b><br>Service<br>a@b.tn')[0]
+gauche = courriel.bloc_signature(lignes, ('cid:abc', 400, 120), 'gauche', 'Société "X" <Y>')
+check('fin des e-mails, logo à gauche : un tableau de deux cases, le logo puis le texte, centrés en hauteur',
+      re.fullmatch(r'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="[^"]*"><tr>'
+                   r'<td valign="middle" style="[^"]*"><img src="cid:abc" width="170" height="51" alt="Société &quot;X&quot; &lt;Y&gt;" style="[^"]*"></td>'
+                   r'<td valign="middle" style="[^"]*font-family:Arial,Helvetica,sans-serif;font-size:14px[^"]*">'
+                   r'<b>Prénom Nom</b><br>Service<br><a href="mailto:a@b.tn">a@b.tn</a></td></tr></table>', gauche) is not None, gauche)
+dessous = courriel.bloc_signature(lignes, ('cid:abc', 400, 120), 'dessous', 'Société')
+check('fin des e-mails, logo dessous : la signature, puis le logo',
+      re.fullmatch(r'<div style="[^"]*"><b>Prénom Nom</b><br>Service<br><a href="mailto:a@b.tn">a@b.tn</a></div>'
+                   r'<div style="[^"]*"><img src="cid:abc" width="200" height="60" alt="Société" style="[^"]*"></div>', dessous) is not None, dessous)
+check('fin des e-mails : sans logo, la signature seule ; sans signature, le logo seul ; sans rien, rien',
+      courriel.bloc_signature(lignes, None, 'gauche').startswith('<div ') and '<img' not in courriel.bloc_signature(lignes, None, 'gauche')
+      and courriel.bloc_signature([], ('cid:abc', 100, 30), 'gauche').startswith('<div style="margin-top:12px"><img ')
+      and courriel.bloc_signature([], None) == '' and courriel.page_html('a < b\nc').count('<br>') == 1
+      and 'a &lt; b<br>\nc</div></body></html>' in courriel.page_html('a < b\nc'))
 
 # ── Courriel : signature et logo à la fin du message (faux serveur local) ──
 import email
@@ -497,20 +709,46 @@ try:
           and [p.get_filename() for p in m.iter_attachments()] == ['f.pdf'], corps)
     png, l, h = logo.pour_courriel(marges)
     courriel.envoyer(cfg, ['c@exemple.tn'], 'Facture', 'Bonjour <b>client</b>,\n\nCordialement,', pieces=joint,
-                     signature={'texte': 'Prénom Nom', 'logo': (png, l, h)})
+                     signature={'texte': 'Prénom Nom', 'logo': (png, l, h), 'position': 'dessous'})
     m = email.message_from_bytes(boite_sig.recus[-1].content, policy=email.policy.default)
     images = [p for p in m.walk() if p.get_content_type() == 'image/png']
     page = m.get_body(('html',)).get_content()
     cid = images[0]['Content-ID'].strip('<>') if images else '?'
-    check('signature avec logo : version HTML (texte échappé, signature, logo joint et appelé par son « cid »)',
+    check('signature avec logo dessous : version HTML (texte échappé, signature, logo joint et appelé par son « cid »)',
           len(images) == 1 and images[0].get_content() == png and images[0].get_content_disposition() == 'inline'
           and f'src="cid:{cid}"' in page and 'Bonjour &lt;b&gt;client&lt;/b&gt;,<br>' in page and 'Prénom Nom</div>' in page
-          and 'width="20" height="8"' in page and 'alt="D-Technology"' in page, page[:600])
+          and 'width="20" height="8"' in page and 'alt="D-Technology"' in page and '<table' not in page, page[:600])
+    check('signature : une ligne vide la sépare du message, faite de retours à la ligne (respectés par toutes les messageries)',
+          'Cordialement,<br><br><div style="font-size:14px;line-height:1.4;color:#3A4030">Prénom Nom</div><div style="margin-top:12px"><img ' in page,
+          page[-500:])
     corps = m.get_body(('plain',)).get_content().replace('\r\n', '\n')
     check('signature avec logo : le texte seul reste là pour les messageries sans HTML', corps.endswith('Cordialement,\n\nPrénom Nom\n'), corps)
     check('signature avec logo : structure standard (mixte > alternative > lié), le PDF reste la seule pièce jointe',
           m.get_content_type() == 'multipart/mixed' and [p.get_content_type() for p in m.iter_parts()] == ['multipart/alternative', 'application/pdf']
           and [p.get_content_type() for p in m.get_payload()[0].iter_parts()] == ['text/plain', 'multipart/related']
+          and [p.get_filename() for p in m.iter_attachments()] == ['f.pdf'], [p.get_content_type() for p in m.walk()])
+    # Signature mise en forme, logo à sa gauche (la place par défaut) : le modèle « logo | nom, fonction, coordonnées »
+    riche = courriel.lire_signature('<b><i>Prénom Nom</i></b><div><i>Sales Manager</i></div><div>Mobile : +216 00 000 000 – a@exemple.tn</div>')[0]
+    courriel.envoyer(cfg, ['c@exemple.tn'], 'Facture', 'Bonjour,\n\nCordialement,', pieces=joint, signature={'lignes': riche, 'logo': (png, l, h)})
+    m = email.message_from_bytes(boite_sig.recus[-1].content, policy=email.policy.default)
+    images = [p for p in m.walk() if p.get_content_type() == 'image/png']
+    page = m.get_body(('html',)).get_content()
+    cid = images[0]['Content-ID'].strip('<>') if images else '?'
+    check('signature mise en forme, logo à gauche : un tableau — le logo, puis le nom en gras italique, la fonction, les coordonnées liées',
+          len(images) == 1 and f'<td valign="middle" style="padding:0 14px 0 0;vertical-align:middle"><img src="cid:{cid}" width="20" height="8"' in page
+          and '<b><i>Prénom Nom</i></b><br><i>Sales Manager</i><br>Mobile : +216 00 000 000 – <a href="mailto:a@exemple.tn">a@exemple.tn</a></td></tr></table>' in page
+          and page.index('<img ') < page.index('Prénom Nom') and 'Cordialement,<br><br><table role="presentation"' in page
+          and [p.get_content_type() for p in m.get_payload()[0].iter_parts()] == ['text/plain', 'multipart/related'], page[-700:])
+    corps = m.get_body(('plain',)).get_content().replace('\r\n', '\n')
+    check('signature mise en forme : son texte seul, ligne par ligne, pour les messageries sans HTML',
+          corps.endswith('Cordialement,\n\nPrénom Nom\nSales Manager\nMobile : +216 00 000 000 – a@exemple.tn\n'), corps)
+    courriel.envoyer(cfg, ['c@exemple.tn'], 'Facture', 'Bonjour,', pieces=joint, signature={'lignes': riche, 'logo': None, 'position': 'gauche'})
+    m = email.message_from_bytes(boite_sig.recus[-1].content, policy=email.policy.default)
+    page = m.get_body(('html',)).get_content()
+    check('signature mise en forme sans logo : version HTML sans image ni tableau, PDF toujours joint',
+          not [p for p in m.walk() if p.get_content_type().startswith('image/')] and '<table' not in page and '<img' not in page
+          and '<b><i>Prénom Nom</i></b><br>' in page and [p.get_content_type() for p in m.iter_parts()] == ['multipart/alternative', 'application/pdf']
+          and [p.get_content_type() for p in m.get_payload()[0].iter_parts()] == ['text/plain', 'text/html']
           and [p.get_filename() for p in m.iter_attachments()] == ['f.pdf'], [p.get_content_type() for p in m.walk()])
 finally:
     ctl.stop()

@@ -92,16 +92,26 @@ rapport au modèle officiel en vigueur.
    intervalle, nombre maximal). Le conteneur `relances` fait une passe par jour à partir de 8 h ;
    le bouton « Lancer les relances » de l'échéancier en fait une à la demande. Un client peut
    être exclu des relances depuis sa fiche.
-4. **Signature des e-mails** (même page) : tapée une fois, elle est ajoutée à la fin de chaque
-   e-mail — documents, relances et message d'essai — et remplace la ligne `{societe}` qui termine
-   les messages. La case « Ajouter le logo de la société sous la signature » y joint le logo, et un
-   aperçu montre le résultat. Le message part alors aussi en HTML (texte seul gardé pour les
-   messageries qui ne l'affichent pas). Le logo des e-mails est une version à part, sur fond
-   blanc : petite (400 × 120 pixels au plus, affichée à 200 × 60), aux couleurs d'origine du logo
-   (pas la version claire des documents), un logo clair passé en olive. La page Paramètres la
-   prépare à l'import du logo ; pour un logo déjà en place, le logiciel la fabrique au premier
-   besoin (`logo-courriel.png` dans le dossier des logos). Un logo dans un autre format que PNG
-   ou donné par une adresse `https` n'est pas repris : Paramètres invite à le réimporter.
+4. **Signature des e-mails** (même page) : elle se tape, ou **se colle telle quelle** (Ctrl+V)
+   depuis Outlook, Word ou une messagerie web — le gras, l'italique, le souligné, les couleurs, la
+   police, la taille et les liens sont gardés. Les boutons **G**, *I*, <u>S</u> et « Retirer la
+   mise en forme » font le reste. Elle est ajoutée à la fin de chaque e-mail — documents, relances
+   et message d'essai — et remplace la ligne `{societe}` qui termine les messages.
+   « Logo de la société » choisit sa place : **à gauche de la signature** (le logo, puis le nom, la
+   fonction et les coordonnées, comme une signature d'Outlook), dessous, ou pas de logo. L'aperçu
+   montre le bloc même qui partira. Les images d'un collage ne sont pas reprises : le logo est
+   celui de la société (« Logo », plus haut). Les adresses e-mail et les adresses de sites écrites
+   dans la signature deviennent des liens à l'envoi. Avec un logo ou une mise en forme, le message
+   part aussi en HTML (texte seul gardé pour les messageries qui ne l'affichent pas).
+   Rien de ce qui est collé n'est gardé tel quel : le serveur relit le texte et réécrit lui-même la
+   mise en forme (`courriel.lire_signature`) ; aucun script ni contenu étranger n'entre ainsi dans
+   la page ni dans les e-mails. Le logo des e-mails est une version à part, sur fond blanc : petite
+   (400 × 120 pixels au plus ; affichée à 170 × 60 au plus à gauche de la signature, à 200 × 60
+   dessous), aux couleurs d'origine du logo (pas la version claire des documents), un logo clair
+   passé en olive. La page Paramètres la prépare à l'import du logo ; pour un logo déjà en place,
+   le logiciel la fabrique au premier besoin (`logo-courriel.png` dans le dossier des logos). Un
+   logo dans un autre format que PNG ou donné par une adresse `https` n'est pas repris :
+   Paramètres invite à le réimporter.
 
 Les PDF sont fabriqués par Chromium, installé dans l'image Docker : elle est donc nettement plus
 lourde (plusieurs centaines de Mo) et sa première construction plus longue.
@@ -490,6 +500,7 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Le tableau de bord, les paramètres, les tiers, le catalogue | `vues_base.py` |
 | La TVA, les exports | `vues_etats.py` |
 | L'envoi d'e-mails, les relances | `vues_courriel.py` |
+| La signature des e-mails : ce qui est gardé d'un collage, la place et la taille du logo | `courriel.py`, partie « Signature mise en forme » : `lire_signature` relit un collage et n'en retient que le texte et sa mise en forme, `signature_html` la réécrit, `bloc_signature` place le logo (tailles dans `LOGO_AFFICHE`). La zone de saisie et l'aperçu sont dans `templates/parametres.html` ; l'aperçu est fabriqué par le serveur (`/parametres/signature`), avec le même code que l'e-mail |
 | La console de la plateforme (sociétés, opérateurs) | `vues_plateforme.py` |
 | Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
 | Les couleurs, le menu latéral, l'allure générale | `templates/base.html` : les couleurs sont les variables en tête du bloc `<style>` (`--olive`, `--gold`, `--bg`, `--card`…) ; changer une valeur change tous les écrans |
@@ -544,7 +555,7 @@ icones.py            icônes au trait de l'interface (une seule famille, sans em
 logo.py              logo d'une société : recadré et passé en clair pour les documents, version des e-mails (PNG, sans bibliothèque d'images)
 tableur.py           fichiers Excel et CSV
 pdf.py               HTML → PDF avec Chromium, pages A4 remises à 210 × 297 mm exactement
-courriel.py          envoi SMTP, modèles de messages, signature (version HTML avec le logo)
+courriel.py          envoi SMTP, modèles de messages, signature mise en forme (collage relu, logo à gauche ou dessous)
 fichiers.py          contrôle des fichiers envoyés
 montant_lettres.py   montants en lettres
 migrate_sqlite.py    reprise de l'ancienne base SQLite dans l'espace d'une société

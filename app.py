@@ -277,9 +277,12 @@ ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_intervalle INTEGER NOT NULL
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_max        INTEGER NOT NULL DEFAULT 3;
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_objet      TEXT NOT NULL DEFAULT '';
 ALTER TABLE societe ADD COLUMN IF NOT EXISTS relance_message    TEXT NOT NULL DEFAULT '';
--- Signature ajoutée à la fin de chaque e-mail, et logo de la société dessous (case à cocher)
-ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature      TEXT NOT NULL DEFAULT '';
-ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature_logo BOOLEAN NOT NULL DEFAULT FALSE;
+-- Signature ajoutée à la fin de chaque e-mail : son texte, sa version mise en forme (vide : texte simple),
+-- le logo de la société (avec ou sans) et sa place ('gauche' : à gauche du texte ; 'dessous')
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature          TEXT NOT NULL DEFAULT '';
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature_logo     BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature_html     TEXT NOT NULL DEFAULT '';
+ALTER TABLE societe ADD COLUMN IF NOT EXISTS email_signature_position TEXT NOT NULL DEFAULT 'gauche';
 
 -- Taux de retenue habituel du tiers (proposé sur ses factures) et refus des relances
 ALTER TABLE tiers ADD COLUMN IF NOT EXISTS rs_taux      NUMERIC(5,2) NOT NULL DEFAULT 0;
@@ -932,7 +935,7 @@ ROLES = {
 ADMIN_ENDPOINTS = {'parametres', 'upload_logo', 'exercices', 'exercice_new', 'exercice_activer',
                    'exercice_edit', 'exercice_delete', 'utilisateurs', 'utilisateur_new',
                    'utilisateur_edit', 'utilisateur_password', 'utilisateur_delete',
-                   'journal_audit', 'parametres_email', 'email_test', 'relances_executer'}
+                   'journal_audit', 'parametres_email', 'parametres_signature', 'email_test', 'relances_executer'}
 # Actions autorisées même en lecture seule ou tant que le mot de passe doit être changé
 LIBRE_ENDPOINTS = {'logout', 'compte', 'changer_mot_de_passe'}
 

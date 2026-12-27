@@ -6,10 +6,11 @@ from calendar import monthrange
 from datetime import date
 
 from flask import abort, flash, g, jsonify, render_template, request, send_file, send_from_directory
+from markupsafe import Markup
 
 import courriel
 import fichiers
-from app import (DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
+from app import (APP_NAME, BASE_PATH, DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
                  exercice_courant, get_societe, get_tva_options, go, journal, logo_courriel, logo_pret, one,
                  preparer_fichier_logo, q, rows, taille_png, to_date, to_num)
 from vues_documents import DOC_SELECT, synthese
@@ -127,10 +128,15 @@ def parametres():
         return go('/parametres')
     societe = get_societe()
     m = RE_LOGO.fullmatch(societe['logo_url'] or '')
+    signature = courriel.signature_enregistree(societe['email_signature_html'], societe['email_signature'])
+    position = societe['email_signature_position'] if societe['email_signature_logo'] else 'sans'
     return render_template('parametres.html', cabinet=societe, NUM_FORMATS=NUM_FORMATS,
                            logo_pret=logo_pret(societe['logo_url']),
                            # Logo repris dans les e-mails : importé en PNG (« v=… » de son adresse, pour recharger l'aperçu)
                            logo_email_v=societe['logo_url'].partition('?')[2] or '1' if m and m.group('ext') == 'png' else '',
+                           # Signature : écrite par courriel.py de bout en bout (texte échappé), d'où « Markup »
+                           signature_zone=Markup(courriel.signature_html(signature)), signature_position=position,
+                           signature_apercu=Markup(apercu_signature(signature, position)),
                            SECURITES=courriel.SECURITES, modeles={
                                'email_objet': courriel.OBJET_DEFAUT,
                                'email_message': courriel.MESSAGE_DEFAUT,
@@ -143,6 +149,27 @@ def _adresse_ou_vide(texte):
     """Une adresse e-mail valide, ou '' si le champ est vide. ValueError si elle est invalide."""
     liste = courriel.adresses(texte, maxi=1)
     return liste[0] if liste else ''
+
+
+def apercu_signature(lignes, position):
+    """Fin des e-mails telle qu'elle partira, pour la page Paramètres : fabriquée comme à l'envoi
+    (courriel.bloc_signature), le logo étant montré par son adresse sur le site au lieu d'être joint au message.
+    position : 'gauche' ou 'dessous' ; toute autre valeur : sans logo."""
+    soc = get_societe()
+    nom = soc['raison_sociale'] or APP_NAME
+    logo = logo_courriel() if position in courriel.POSITIONS else None
+    if logo:
+        logo = (f"{BASE_PATH}/logo/logo-courriel.png?{soc['logo_url'].partition('?')[2] or '1'}", logo[1], logo[2])
+    return courriel.bloc_signature(courriel.remplir_signature(lignes, {'societe': nom}), logo, position, nom)
+
+
+@app.route('/parametres/signature', methods=['POST'])
+def parametres_signature():
+    """Signature en cours de saisie (rien n'est enregistré) : sa version mise au propre — ce que devient un collage
+    dans la zone de saisie — et l'aperçu de la fin des e-mails."""
+    lignes, images = courriel.lire_signature(request.form.get('html', ''))
+    return jsonify({'html': courriel.signature_html(lignes), 'images': images,
+                    'apercu': apercu_signature(lignes, request.form.get('position', ''))})
 
 
 @app.route('/parametres/email', methods=['POST'])
@@ -172,8 +199,18 @@ def parametres_email():
        int(to_num(f.get('relance_intervalle'), 15, lo=1, hi=365)),
        int(to_num(f.get('relance_max'), 3, lo=1, hi=20)),
        f.get('relance_objet', '').strip()[:200], f.get('relance_message', '').strip()[:4000]))
-    q("UPDATE societe SET email_signature=%s, email_signature_logo=%s WHERE id=1",
-      (f.get('email_signature', '').strip()[:1000], bool(f.get('email_signature_logo'))))
+    # Signature : relue et réécrite (courriel.lire_signature), jamais gardée telle qu'elle arrive. La zone de saisie
+    # l'ajoute au formulaire à l'envoi ; si elle manque (script de la page en panne), celle en place est gardée.
+    if 'email_signature_html' in f or 'email_signature' in f:
+        lignes = (courriel.lire_signature(f.get('email_signature_html'))[0] if 'email_signature_html' in f
+                  else courriel.lignes_texte(f.get('email_signature')))
+        q("UPDATE societe SET email_signature=%s, email_signature_html=%s WHERE id=1",
+          (courriel.signature_texte(lignes), courriel.signature_html(lignes) if courriel.mise_en_forme(lignes) else ''))
+    position = f.get('email_signature_position')
+    if position in courriel.POSITIONS:                    # logo à gauche du texte, ou dessous
+        q("UPDATE societe SET email_signature_logo=TRUE, email_signature_position=%s WHERE id=1", (position,))
+    elif position is not None:                            # « Pas de logo » : la place choisie avant est gardée
+        q("UPDATE societe SET email_signature_logo=FALSE WHERE id=1")
     # Mot de passe : remplacé seulement s'il est saisi, effacé si la case est cochée
     if f.get('smtp_password_effacer'):
         q("UPDATE societe SET smtp_password='' WHERE id=1")

@@ -922,19 +922,29 @@ r = post(c, '/upload-logo', {'logo_file': (io.BytesIO(logo_essai(FONCE)), 'logo.
 soc = b.one("SELECT logo_url FROM societe")
 check('logo importé et préparé pour les documents (passé en clair)', r.json.get('ok') and soc['logo_url'].endswith('p'), soc)
 t = c.get('/parametres').text
-check('Paramètres : partie « Signature des e-mails », avec la case du logo et un aperçu du logo des e-mails',
-      'Signature des e-mails' in t and 'name="email_signature"' in t and 'name="email_signature_logo"' in t
-      and f"/logo/logo-courriel.png?{soc['logo_url'].partition('?')[2]}" in t and 'Aucun logo' not in t)
+check('Paramètres : partie « Signature des e-mails » — zone de saisie mise en forme (jointe au formulaire par la page), place du logo, aperçu',
+      'Signature des e-mails' in t and 'id="signature" class="zone-signature" contenteditable="true"' in t
+      and 'name="email_signature_html" id="signatureHtml" disabled' in t and 'name="email_signature_position"' in t
+      and '<option value="sans" selected>' in t and 'id="apercuSignature"></div>' in t and 'Aucun logo' not in t,
+      t[t.find('id="signaturePosition"'):][:400])
 r = c.get('/logo/logo-courriel.png')
 lu = logo.lire_png(r.data) if r.status_code == 200 else (0, 0, b'')
 vus = {bytes(lu[2][i:i + 4]) for i in range(0, len(lu[2]), 4)}
 check("logo des e-mails : tiré de l'original (couleurs foncées, pas la version claire des documents), recadré, sur du blanc",
       r.mimetype == 'image/png' and lu[:2] == (30, 10) and vus == {bytes(FONCE), bytes((255, 255, 255, 255))}, (r.status_code, lu[:2], vus))
 
-# Signature enregistrée, logo coché
-post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on'))
-soc = b.one("SELECT email_signature, email_signature_logo FROM societe")
-check('signature et case du logo enregistrées', (soc['email_signature'], soc['email_signature_logo']) == (SIGNATURE, True), soc)
+# Signature en texte simple, logo dessous
+VERSION_LOGO = soc['logo_url'].partition('?')[2]
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_position='dessous'))
+soc = b.one("SELECT email_signature, email_signature_html, email_signature_logo, email_signature_position FROM societe")
+check('signature en texte simple et logo dessous enregistrés',
+      tuple(soc.values()) == (SIGNATURE, '', True, 'dessous'), soc)
+t = c.get('/parametres').text
+check("Paramètres : la signature revient dans la zone de saisie ; l'aperçu est le bloc des e-mails — signature, {societe} remplacé, puis logo",
+      '>Prénom Nom<br>Service facturation<br>{societe}</div>' in t and '<option value="dessous" selected>' in t
+      and ('>Prénom Nom<br>Service facturation<br>D-Technology</div><div style="margin-top:12px">'
+           f'<img src="/logo/logo-courriel.png?{VERSION_LOGO}" width="30" height="10" alt="D-Technology"') in t,
+      t[t.find('id="apercuSignature"'):][:500])
 s10 = creer('facture', GAMMA, jour(-40), [('Signature', 1, 100, 19)])
 t = html.unescape(c.get(f'/documents/{s10}').text)
 check("« Envoyer » : la fenêtre dit que la signature et le logo seront ajoutés ; le message proposé s'arrête à « Cordialement, »",
@@ -953,31 +963,114 @@ r = post(c, f'/documents/{s10}/relancer')
 m, texte, page, images = dernier10()
 check('relance : même signature, même logo', 'Relance de la facture' in lire(r) and 'Rappel' in m['Subject']
       and texte.endswith('Prénom Nom\nService facturation\nD-Technology\n') and logo_dans_page(page, images), texte[-120:])
-r = post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on', essai='1', essai_a='moi@exemple.tn'))
+r = post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_position='dessous', essai='1', essai_a='moi@exemple.tn'))
 m, texte, page, images = dernier10()
 check("message d'essai : avec la signature et le logo, pour voir le résultat", 'Essai' in m['Subject']
       and texte.endswith('Prénom Nom\nService facturation\nD-Technology\n') and logo_dans_page(page, images), texte)
+post(c, '/parametres/email', R10)
+soc = b.one("SELECT email_signature, email_signature_html, email_signature_logo, email_signature_position FROM societe")
+check('formulaire arrivé sans la signature ni la place du logo (script de la page en panne) : celles en place sont gardées',
+      tuple(soc.values()) == (SIGNATURE, '', True, 'dessous'), soc)
 
-# Logo décoché : texte seul ; signature avec des caractères spéciaux : échappée dans la version HTML
-post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE))
+# Pas de logo : texte seul ; signature avec des caractères spéciaux : échappée dans la version HTML
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_position='sans'))
 t = html.unescape(c.get(f'/documents/{s10}').text)
 post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
 m, texte, page, images = dernier10()
-check('logo décoché : signature seule, e-mail en texte simple', 'Votre signature est ajoutée à la fin.' in t and page is None and not images
-      and texte.endswith('Service facturation\nD-Technology\n'), texte[-100:])
-post(c, '/parametres/email', dict(R10, email_signature='<b>Gras</b> & <script>x</script>', email_signature_logo='on'))
+soc = b.one("SELECT email_signature_logo, email_signature_position FROM societe")
+check('« Pas de logo » : signature seule, e-mail en texte simple ; la place choisie avant est gardée pour plus tard',
+      'Votre signature est ajoutée à la fin.' in t and page is None and not images
+      and texte.endswith('Service facturation\nD-Technology\n') and tuple(soc.values()) == (False, 'dessous')
+      and '<option value="sans" selected>' in c.get('/parametres').text, (texte[-100:], soc))
+post(c, '/parametres/email', dict(R10, email_signature='<b>Gras</b> & <script>x</script>', email_signature_position='dessous'))
 post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
 m, texte, page, images = dernier10()
-check('signature avec des balises : affichée telle quelle, jamais interprétée', page is not None and '&lt;b&gt;Gras&lt;/b&gt; &amp; &lt;script&gt;' in page
+check('signature avec des balises, envoyée comme du texte : affichée telle quelle, jamais interprétée', page is not None and '&lt;b&gt;Gras&lt;/b&gt; &amp; &lt;script&gt;' in page
       and '<script>' not in page and texte.endswith('<b>Gras</b> & <script>x</script>\n'), (page or '')[-500:])
-post(c, '/parametres/email', dict(R10, email_signature='', email_signature_logo='on'))
+post(c, '/parametres/email', dict(R10, email_signature='', email_signature_position='dessous'))
 t = html.unescape(c.get(f'/documents/{s10}').text)
 post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
 m, texte, page, images = dernier10()
 check('logo seul, sans signature : le logo sous le message, la ligne du nom de la société gardée',
       'Le logo est ajouté à la fin.' in t and 'Cordialement,\nD-Technology</textarea>' in t and logo_dans_page(page, images)
       and texte.endswith('Cordialement,\nD-Technology\n'), texte[-80:])
-post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_logo='on'))
+
+# Signature collée avec sa mise en forme (ici, ce qu'Outlook met dans le presse-papiers), logo à sa gauche
+COLLAGE = ('<table border=0><tr><td><p class=MsoNormal><img width=165 height=27 src="file:///C:/Temp/clip_image002.png"></p></td><td>'
+           '<p class=MsoNormal><b><i><span style=\'font-size:10.0pt;font-family:"Garamond",serif;color:#1F3864\'>Prénom Nom<o:p></o:p></span></i></b></p>'
+           '<p class=MsoNormal><i><span style=\'font-size:9.0pt;font-family:"Garamond",serif;color:#1F3864\'>Sales Manager<o:p></o:p></span></i></p>'
+           '<p class=MsoNormal><i>Mobile: +216 00 000 000 – Email: </i><a href="mailto:commercial@exemple.tn">commercial@exemple.tn</a> – {societe}</p>'
+           '</td></tr></table><p class=MsoNormal><o:p>&nbsp;</o:p></p><script>alert(1)</script>')
+GARAMOND = "Garamond,Georgia,'Times New Roman',serif"
+PROPRE = (f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:13px"><b><i>Prénom Nom</i></b></span><br>'
+          f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:12px"><i>Sales Manager</i></span><br>'
+          '<i>Mobile: +216 00 000 000 – Email: </i>commercial@exemple.tn – {societe}')
+TEXTE_PROPRE = 'Prénom Nom\nSales Manager\nMobile: +216 00 000 000 – Email: commercial@exemple.tn – {societe}'
+r = post(c, '/parametres/signature', {'html': COLLAGE, 'position': 'gauche'})
+apercu = (r.json or {}).get('apercu', '')
+check("collage dans la zone de saisie : le serveur rend la signature mise au propre (logo du collage signalé) et l'aperçu — logo de la "
+      "société à gauche, adresse liée, {societe} remplacé ; rien n'est enregistré",
+      r.json.get('html') == PROPRE and r.json.get('images') is True and apercu.startswith('<table role="presentation"')
+      and f'<img src="/logo/logo-courriel.png?{VERSION_LOGO}" width="30" height="10" alt="D-Technology"' in apercu
+      and apercu.endswith('<i>Mobile: +216 00 000 000 – Email: </i><a href="mailto:commercial@exemple.tn">commercial@exemple.tn</a> – D-Technology</td></tr></table>')
+      and b.one("SELECT email_signature s FROM societe")['s'] == '', r.json)
+r = post(c, '/parametres/signature', {'html': '<b>Seule</b>', 'position': 'sans'})
+check("aperçu sans logo : la signature seule ; signature vide et pas de logo : aperçu vide",
+      r.json == {'html': '<b>Seule</b>', 'images': False, 'apercu': '<div style="font-size:14px;line-height:1.4;color:#3A4030"><b>Seule</b></div>'}
+      and post(c, '/parametres/signature', {'html': ' <br> ', 'position': 'sans'}).json == {'html': '', 'images': False, 'apercu': ''}, r.json)
+post(c, '/parametres/email', dict(R10, email_signature_html=COLLAGE, email_signature_position='gauche'))
+soc = b.one("SELECT email_signature, email_signature_html, email_signature_logo, email_signature_position FROM societe")
+check('signature mise en forme enregistrée : réécrite par le serveur (jamais gardée telle que reçue), son texte à côté, logo à gauche',
+      tuple(soc.values()) == (TEXTE_PROPRE, PROPRE, True, 'gauche'), soc)
+t = c.get('/parametres').text
+check("Paramètres : la zone de saisie reprend la signature mise en forme, « À gauche de la signature » est choisi, l'aperçu est le tableau des e-mails",
+      f'>{PROPRE}</div>' in t and '<option value="gauche" selected>' in t and 'id="apercuSignature"><table role="presentation"' in t
+      and 'alert(1)' not in t and 'clip_image' not in t, t[t.find('id="signature"'):][:600])
+t = html.unescape(c.get(f'/documents/{s10}').text)
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('facture envoyée avec la signature mise en forme : le logo à gauche, puis le nom en gras italique, la fonction et les coordonnées',
+      'Votre signature et le logo sont ajoutés à la fin.' in t and 'Cordialement,</textarea>' in t and logo_dans_page(page, images)
+      and '<td valign="middle" style="padding:0 14px 0 0;vertical-align:middle"><img src="cid:' in page
+      and f'<span style="color:#1f3864;font-family:{GARAMOND};font-size:13px"><b><i>Prénom Nom</i></b></span><br>' in page
+      and '<a href="mailto:commercial@exemple.tn">commercial@exemple.tn</a> – D-Technology</td></tr></table>' in page
+      and page.index('<img ') < page.index('Prénom Nom') and 'alert(1)' not in page
+      and [p.get_filename() for p in m.iter_attachments()] == [f"Facture-{b.doc(s10)['numero']}.pdf"], (page or '')[-900:])
+check('… et son texte seul, ligne par ligne, pour les messageries sans HTML',
+      texte.endswith('Cordialement,\n\nPrénom Nom\nSales Manager\nMobile: +216 00 000 000 – Email: commercial@exemple.tn – D-Technology\n'), texte[-200:])
+post(c, '/parametres/email', dict(R10, email_signature_html=PROPRE, email_signature_position='sans'))
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check('signature mise en forme sans logo : e-mail en HTML tout de même (gras, italique), sans image',
+      page is not None and not images and '<table' not in page and '<b><i>Prénom Nom</i></b>' in page
+      and b.one("SELECT email_signature_html h FROM societe")['h'] == PROPRE, (page or '')[-400:])
+# Contenu hostile : envoyé par le formulaire, ou déjà en base (relu à chaque usage, il n'en sort jamais tel quel)
+PIEGE = ('<img src=x onerror=alert(1)><b onclick="alert(2)">Gras</b><script>alert(3)</script> <a href="javascript:alert(4)">lien</a>'
+         '<span style="color:red;background:url(javascript:alert(5))"> rouge</span><iframe src="//pirate.tn"></iframe>')
+post(c, '/parametres/email', dict(R10, email_signature_html=PIEGE, email_signature_position='gauche'))
+soc = b.one("SELECT email_signature, email_signature_html FROM societe")
+t = c.get('/parametres').text
+PIEGES = r'alert\([1-5]\)|onerror=alert|onclick="alert|javascript:alert|pirate\.tn|src=x'
+check('signature piégée : seuls le texte et sa mise en forme sont enregistrés et affichés',
+      tuple(soc.values()) == ('Gras lien rouge', '<b>Gras</b> lien<span style="color:#ff0000"> rouge</span>')
+      and '><b>Gras</b> lien<span style="color:#ff0000"> rouge</span></div>' in t and not re.search(PIEGES, t),
+      (soc, re.findall(PIEGES, t)))
+b.sql("UPDATE societe SET email_signature_html = %s", (PIEGE + '<p><u>Brut</u></p>',))
+t = c.get('/parametres').text
+post(c, f'/documents/{s10}/envoyer', {'a': 'gamma@exemple.tn'})
+m, texte, page, images = dernier10()
+check("signature piégée déjà en base : relue avant d'être affichée ou envoyée",
+      '<b>Gras</b> lien<span style="color:#ff0000"> rouge</span><br><u>Brut</u></div>' in t
+      and '<b>Gras</b> lien<span style="color:#ff0000"> rouge</span><br><u>Brut</u></td></tr></table>' in page
+      and not re.search(PIEGES, t + page) and texte.endswith('Gras lien rouge\nBrut\n'),
+      (re.findall(PIEGES, t + (page or '')), (page or '')[-400:]))
+check('signature en cours de saisie : lecture réservée aux administrateurs, rien de changé par un autre compte',
+      post(usr, '/parametres/signature', {'html': '<b>x</b>', 'position': 'gauche'}).status_code == 302
+      and post(usr, '/parametres/email', dict(R10, email_signature_html='<b>Pirate</b>', email_signature_position='sans')).status_code == 302
+      and b.one("SELECT email_signature_logo l FROM societe")['l'] is True)
+post(c, '/parametres/email', dict(R10, email_signature=SIGNATURE, email_signature_position='dessous'))
+soc = b.one("SELECT email_signature, email_signature_html, email_signature_logo, email_signature_position FROM societe")
+check('retour à une signature en texte simple : la version mise en forme est effacée', tuple(soc.values()) == (SIGNATURE, '', True, 'dessous'), soc)
 
 # Logo réimporté depuis la page (préparé dans le navigateur, avec sa version pour les e-mails)
 pour_courriel = logo.pour_courriel(logo_essai((200, 30, 30, 255)))[0]

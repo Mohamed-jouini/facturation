@@ -15,10 +15,13 @@ def _auteur():
 
 
 def signature():
-    """Signature ajoutée à la fin de chaque e-mail (Paramètres → E-mail) : son texte, et le logo si la case est cochée."""
+    """Signature ajoutée à la fin de chaque e-mail (Paramètres → E-mail) : ses lignes, avec leur mise en forme, le
+    logo de la société s'il est demandé, et sa place (à gauche du texte ou dessous)."""
     soc = get_societe()
-    texte = courriel.remplir(soc['email_signature'], {'societe': soc['raison_sociale'] or APP_NAME}).strip()
-    return {'texte': texte, 'logo': logo_courriel() if soc['email_signature_logo'] else None}
+    lignes = courriel.signature_enregistree(soc['email_signature_html'], soc['email_signature'])
+    return {'lignes': courriel.remplir_signature(lignes, {'societe': soc['raison_sociale'] or APP_NAME}),
+            'logo': logo_courriel() if soc['email_signature_logo'] else None,
+            'position': soc['email_signature_position']}
 
 
 def _noter(doc_id, genre, destinataires, objet, erreur=''):

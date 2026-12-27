@@ -363,18 +363,28 @@ def _catalogue(doc_type):
                              FROM articles WHERE actif ORDER BY designation""")]
 
 
-def _render_doc_form(doc, lignes, doc_type, exercice, numero, origine=None):
+def _render_doc_form(doc, lignes, doc_type, exercice, numero, origine=None, **scan):
+    """Formulaire de saisie d'un document. scan : pour une facture d'achat scannée (vues_scans.py), le scan, ce que
+    la lecture y a trouvé et les valeurs à montrer (scan, lu, pre, images_pdf)."""
     base = doc or origine
     rs_options = get_rs_options()
     rs = (doc['rs_taux'] if doc else (base['client_rs_taux'] if base else 0)) if doc_type in TYPES_STATUT else 0
+    pre = scan.get('pre')
     return render_template('document_form.html', doc=doc, lignes=lignes, origine=origine,
                            doc_type=doc_type,
                            exercice=exercice, numero=numero, clients=liste_tiers(doc_type),
-                           tiers_sel=base['tiers_id'] if base else None,
-                           notes=doc['notes'] if doc else (origine['notes'] if origine else ''),
+                           tiers_sel=pre['tiers'] if pre else (base['tiers_id'] if base else None),
+                           notes=pre['notes'] if pre else (doc['notes'] if doc else (origine['notes'] if origine else '')),
                            rs_sel=rs, rs_tva_sel=doc['rs_tva_taux'] if doc else 0,
                            rs_options=rs_options, catalogue=_catalogue(doc_type),
-                           cabinet=get_societe(), TVA_OPTIONS=get_tva_options())
+                           cabinet=get_societe(), TVA_OPTIONS=get_tva_options(),
+                           scan=scan.get('scan'), lu=scan.get('lu'), pre=pre, images_pdf=scan.get('images_pdf', False))
+
+
+def formulaire_document(doc_type, exercice, **scan):
+    """Formulaire d'un nouveau document rempli d'avance (facture d'achat scannée : voir vues_scans.scan_new)."""
+    pre = scan['pre']
+    return _render_doc_form(None, pre['lignes'], doc_type, exercice, pre['numero'], **scan)
 
 
 # ─── LISTE ────────────────────────────────────────────────────────────────────
@@ -422,52 +432,70 @@ def documents():
 
 
 # ─── CRÉATION, MODIFICATION, SUPPRESSION ──────────────────────────────────────
+class SaisieRefusee(Exception):
+    """Le formulaire d'un document est refusé ; le message, à afficher tel quel, dit pourquoi."""
+
+
+def creer_document(f, doc_type, envoyes, tiers_id=None):
+    """Crée un document d'après le formulaire de saisie f et les fichiers joints. Renvoie (identifiant, message
+    « … enregistré. » à afficher) ; lève SaisieRefusee si le formulaire ne peut pas être enregistré.
+    tiers_id : tiers à retenir à la place de celui du formulaire (fournisseur créé au passage : vues_scans.py)."""
+    v = _doc_form_valeurs(f, doc_type)
+    if tiers_id is not None:
+        v['tiers_id'] = tiers_id
+    origine = _origine_valide(f.get('origine_id'), doc_type)
+    if doc_type in TYPES_AUTO:
+        verrou_numerotation()
+        numero, seq = next_numero(doc_type, v['exercice'])
+    else:
+        numero, seq = f.get('numero', '').strip()[:40], None
+        if not numero:
+            raise SaisieRefusee('Le numéro du document du fournisseur est obligatoire.')
+        _avertir_doublon(doc_type, numero, v['tiers_id'])
+    doc_id = one("""
+        INSERT INTO documents (type, numero, seq, tiers_id, date_doc, date_echeance, exercice,
+                               statut, notes, timbre, rs_taux, rs_tva_taux, origine_id)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,'en_cours',%s,%s,%s,%s,%s) RETURNING id""",
+        (doc_type, numero, seq, v['tiers_id'], v['date_doc'], v['date_echeance'],
+         v['exercice'], v['notes'], v['timbre'],
+         v['rs_taux'], v['rs_tva_taux'], origine['id'] if origine else None))['id']
+    save_lignes(doc_id, form_lignes(f))
+    if origine:
+        if origine['type'] in TYPES_STATUT:
+            sync_statut(origine['id'])          # un avoir lié diminue ce qui reste dû
+        else:
+            q("UPDATE documents SET statut='valide', updated_at=now() WHERE id=%s", (origine['id'],))
+    message = f"{DOC_TYPES[doc_type]['label']} {numero} enregistré."
+    # « Payé comptant » : le règlement complet est enregistré dans la foulée
+    mode = f.get('paiement_comptant', '')
+    if doc_type in TYPES_STATUT and mode in MODES_REGLEMENT and mode not in MODES_RETENUE:
+        doc = load_doc(doc_id)
+        if doc['net_restant'] > EPS:
+            ok, res = enregistrer_reglement(doc, doc['net_restant'], mode, v['date_doc'],
+                                            note='Payé comptant')
+            if ok:
+                message += f" Règlement de {tnd(res[0][1])} TND enregistré."
+    ok_pieces, erreurs = ajouter_pieces(doc_id, envoyes)
+    if ok_pieces:
+        message += f' {ok_pieces} pièce(s) jointe(s).'
+    for e in erreurs:
+        flash(e, 'error')
+    sync_statut(doc_id)
+    return doc_id, message
+
+
 @app.route('/documents/new', methods=['GET', 'POST'])
 def document_new():
     if request.method == 'POST':
         f = request.form
         doc_type = doc_type_arg(f.get('type', 'facture'))
-        v = _doc_form_valeurs(f, doc_type)
-        origine = _origine_valide(f.get('origine_id'), doc_type)
-        if doc_type in TYPES_AUTO:
-            verrou_numerotation()
-            numero, seq = next_numero(doc_type, v['exercice'])
-        else:
-            numero, seq = f.get('numero', '').strip()[:40], None
-            if not numero:
-                flash('Le numéro du document du fournisseur est obligatoire.', 'error')
-                return go(f'/documents/new?type={doc_type}'
-                          + (f"&depuis={origine['id']}" if origine else ''))
-            _avertir_doublon(doc_type, numero, v['tiers_id'])
-        doc_id = one("""
-            INSERT INTO documents (type, numero, seq, tiers_id, date_doc, date_echeance, exercice,
-                                   statut, notes, timbre, rs_taux, rs_tva_taux, origine_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,'en_cours',%s,%s,%s,%s,%s) RETURNING id""",
-            (doc_type, numero, seq, v['tiers_id'], v['date_doc'], v['date_echeance'],
-             v['exercice'], v['notes'], v['timbre'],
-             v['rs_taux'], v['rs_tva_taux'], origine['id'] if origine else None))['id']
-        save_lignes(doc_id, form_lignes(f))
-        if origine:
-            if origine['type'] in TYPES_STATUT:
-                sync_statut(origine['id'])          # un avoir lié diminue ce qui reste dû
-            else:
-                q("UPDATE documents SET statut='valide', updated_at=now() WHERE id=%s", (origine['id'],))
-        message = f"{DOC_TYPES[doc_type]['label']} {numero} enregistré."
-        # « Payé comptant » : le règlement complet est enregistré dans la foulée
-        mode = f.get('paiement_comptant', '')
-        if doc_type in TYPES_STATUT and mode in MODES_REGLEMENT and mode not in MODES_RETENUE:
-            doc = load_doc(doc_id)
-            if doc['net_restant'] > EPS:
-                ok, res = enregistrer_reglement(doc, doc['net_restant'], mode, v['date_doc'],
-                                                note='Payé comptant')
-                if ok:
-                    message += f" Règlement de {tnd(res[0][1])} TND enregistré."
-        ok_pieces, erreurs = ajouter_pieces(doc_id, request.files.getlist('pieces'))
-        if ok_pieces:
-            message += f' {ok_pieces} pièce(s) jointe(s).'
-        for e in erreurs:
-            flash(e, 'error')
-        sync_statut(doc_id)
+        try:
+            doc_id, message = creer_document(f, doc_type, request.files.getlist('pieces'))
+        except SaisieRefusee as e:
+            flash(str(e), 'error')
+            origine = _origine_valide(f.get('origine_id'), doc_type)
+            return go(f'/documents/new?type={doc_type}'
+                      + (f"&depuis={origine['id']}" if origine else ''))
         flash(message, 'success')
         return go(f'/documents/{doc_id}')
     doc_type = doc_type_arg(request.args.get('type', 'facture'))

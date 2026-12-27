@@ -204,6 +204,14 @@ check('logo : les fichiers sont des PNG à la bonne taille, transparents ou plei
 docker = io.open(os.path.join(RACINE, 'Dockerfile'), encoding='utf-8').read()
 check("logo : le dossier static est copié dans l'image Docker", 'static ./static' in docker)
 
+# ── Factures d'achat scannées : ce que le serveur doit contenir pour les lire ──
+check("scans : Tesseract, sa langue française et poppler sont installés dans l'image Docker",
+      re.search(r'apt-get install[^&]*\btesseract-ocr\b[^&]*\btesseract-ocr-fra\b[^&]*\bpoppler-utils\b', docker, re.S) is not None)
+check('scans : pypdf fait partie de ce que le serveur installe (plus seulement des tests)',
+      re.search(r'^pypdf\b', io.open(os.path.join(RACINE, 'requirements.txt'), encoding='utf-8').read(), re.M) is not None)
+check("scans : les modules de lecture partent dans l'image avec les autres", 'COPY --chown=facturna:facturna *.py ./' in docker
+      and all(os.path.isfile(os.path.join(RACINE, f)) for f in ('lecture.py', 'facture_lue.py', 'vues_scans.py')))
+
 # ── Déploiement : version en service, mise à jour, pages gardées en mémoire par le navigateur ──
 import shutil
 import subprocess

@@ -4,7 +4,9 @@
 {% set payable = doc_type in TYPES_STATUT %}
 {% set achat = dt.sens == 'achat' %}
 {% set avec_champ_timbre = doc_type not in ('livraison', 'commande_achat') %}
-{% block title %}{{ dt.label }} — {{ 'modification' if doc else 'création' }}{% endblock %}
+{# Facture d'achat scannée (vues_scans.py) : scan = le fichier reçu, lu = ce que la lecture y a trouvé, pre = les valeurs montrées #}
+{% set du_scan = pre and pre.du_scan %}
+{% block title %}{{ dt.label }} — {{ 'modification' if doc else ('vérification du scan' if scan else 'création') }}{% endblock %}
 {% block extra_style %}
 <style>
   .lignes-table { width:100%; border-collapse:collapse; font-size:13px; min-width:640px; }
@@ -28,10 +30,109 @@
     .btn-del-ligne .ic { width:15px; height:15px; }
     .aide { font-size:12px; }
   }
+  /* ── Facture scannée : le scan à gauche, le formulaire à droite (l'un au-dessus de l'autre sur petit écran) ── */
+  .scan-bandeau { display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:14px 18px; margin-bottom:16px;
+                  background:var(--gold-soft); border:1px solid #E3D2AE; border-radius:14px; }
+  .scan-bandeau.rien { background:#F5E1DA; border-color:#E6C3B8; }
+  .scan-bandeau .dit { flex:1 1 300px; min-width:0; font-size:13px; line-height:1.5; }
+  .scan-bandeau h2 { font-size:17px; margin-bottom:3px; }
+  .scan-bandeau .boutons { display:flex; gap:8px; flex-wrap:wrap; }
+  .avec-scan { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
+  .avec-scan .doc-grid { grid-template-columns:minmax(0,1fr); }
+  .scan-vue { margin-bottom:0; }
+  .scan-vue .card-header h2 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-transform:none; letter-spacing:0; font-size:12.5px; }
+  .scan-vue .outils { display:flex; gap:6px; flex:none; }
+  .scan-vue .cadre { overflow:auto; max-height:56vh; background:#6B665B; -webkit-overflow-scrolling:touch; }
+  .scan-vue .cadre img { display:block; width:100%; max-width:none; height:auto; background:#fff; }
+  .scan-vue .cadre img + img { margin-top:8px; }
+  .scan-vue .cadre iframe { display:block; width:100%; height:56vh; border:0; background:#fff; }
+  .scan-vue .cadre p { padding:14px 18px; font-size:13px; color:#fff; }
+  .scan-vue details { border-top:1px solid var(--line); font-size:12.5px; }
+  .scan-vue summary { padding:10px 18px; cursor:pointer; color:var(--gold-2); font-weight:600; }
+  .scan-vue pre { margin:0; padding:0 18px 14px; max-height:260px; overflow:auto; font:11px/1.45 Consolas, "Courier New", monospace; white-space:pre; color:var(--ink-2); }
+  @media (min-width:1150px) {
+    .avec-scan { grid-template-columns:minmax(0,5fr) minmax(0,6fr); }
+    .scan-vue { position:sticky; top:16px; }
+    .scan-vue .cadre { max-height:calc(100vh - 150px); }
+    .scan-vue .cadre iframe { height:calc(100vh - 150px); }
+    /* À côté du scan, le tableau des lignes est à l'étroit : la remise et le total hors taxes de chaque ligne (repris dans
+       « Totaux ») ne sont pas montrés ; leurs champs restent dans le formulaire */
+    .avec-scan .lignes-table { min-width:0; table-layout:fixed; }
+    .avec-scan .lignes-table th:nth-child(4), .avec-scan .lignes-table td:nth-child(4),
+    .avec-scan .lignes-table th:nth-child(6), .avec-scan .lignes-table td:nth-child(6) { display:none; }
+    .avec-scan .lignes-table th:nth-child(1) { width:auto !important; }
+    .avec-scan .lignes-table th:nth-child(2) { width:64px !important; }
+    .avec-scan .lignes-table th:nth-child(3), .avec-scan .lignes-table th:nth-child(7) { width:112px !important; }
+    .avec-scan .lignes-table th:nth-child(5) { width:76px !important; }
+    .avec-scan .lignes-table th:nth-child(8) { width:44px !important; }
+  }
+  .aide.lu-oui { color:var(--ok); font-weight:600; }
+  .aide.lu-non { color:var(--bad); font-weight:600; }
+  .nouveau-tiers { display:flex; flex-direction:column; gap:6px; margin-top:6px; padding:10px; border:1px dashed var(--gold); border-radius:8px; background:#FFFBF2; }
+  .nouveau-tiers[hidden] { display:none; }
+  .total-row.lu-total { border-bottom:0; color:var(--ink-2); font-size:12.5px; padding-bottom:0; }
+  #lu-ecart { font-size:12px; font-weight:600; padding:2px 0 4px; }
+  #lu-ecart.bon { color:var(--ok); } #lu-ecart.ecart { color:var(--bad); }
 </style>
 {% endblock %}
 
 {% block content %}
+{% if scan %}
+{# Ce que la lecture a donné, dit en clair, et de quoi relire ou abandonner le scan (hors du formulaire de saisie) #}
+<div class="scan-bandeau{% if not (lu and lu.trouves) %} rien{% endif %}">
+  <div class="dit">
+    <h2>Facture scannée à vérifier</h2>
+    {% if scan.etat == 'recu' %}
+    Ce scan n'a pas encore été lu. Cliquez « Lire le scan » pour que le logiciel remplisse ce qu'il peut, ou saisissez la facture vous-même.
+    {% elif lu and lu.trouves %}
+    Le logiciel a lu sur ce scan : <strong>{{ lu.trouves|join(', ') }}</strong>.
+    {% if lu.manques %}À saisir vous-même : <strong>{{ lu.manques|join(', ') }}</strong>.{% endif %}
+    <strong>Vérifiez chaque champ</strong> en regardant le scan, corrigez si besoin, puis enregistrez. Rien n'est enregistré avant.
+    {% else %}
+    La lecture automatique n'a rien donné{% if scan.remarque %} ({{ scan.remarque }}){% endif %}.
+    Saisissez la facture vous-même en regardant le scan : il sera joint à la facture.
+    {% if scan.mime != 'application/pdf' %}Photo floue ou sombre ? Supprimez ce scan et reprenez-la de près, la feuille à plat et bien éclairée.{% endif %}
+    {% endif %}
+  </div>
+  <div class="boutons">
+    <form method="POST" action="{{ BASE }}/scans/{{ scan.id }}/lire" data-attente="Lecture de la facture en cours…">
+      <button type="submit" class="btn {{ 'btn-primary' if scan.etat == 'recu' else 'btn-secondary' }} btn-sm">{{ ico('relire') }} {{ 'Lire le scan' if scan.etat == 'recu' else 'Relire le scan' }}</button>
+    </form>
+    <form method="POST" action="{{ BASE }}/scans/{{ scan.id }}/delete" onsubmit="return confirm('Supprimer cette facture scannée ? Elle n\'est pas encore enregistrée dans les achats.')">
+      <button type="submit" class="btn btn-danger btn-sm">{{ ico('supprimer') }} Supprimer ce scan</button>
+    </form>
+  </div>
+</div>
+<div class="avec-scan">
+<aside class="card scan-vue">
+  <div class="card-header">
+    <h2 title="{{ scan.nom }}">{{ scan.nom }}</h2>
+    <div class="outils">
+      {% if scan.mime != 'application/pdf' or images_pdf %}
+      <button type="button" class="btn btn-secondary btn-sm" data-zoom="-1" title="Réduire" aria-label="Réduire">{{ ico('zoom_moins') }}</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-zoom="1" title="Agrandir" aria-label="Agrandir">{{ ico('zoom_plus') }}</button>
+      {% endif %}
+      <a href="{{ BASE }}/scans/{{ scan.id }}/fichier" target="_blank" class="btn btn-secondary btn-sm" title="Ouvrir dans un nouvel onglet" aria-label="Ouvrir dans un nouvel onglet">{{ ico('ouvrir') }}</a>
+    </div>
+  </div>
+  <div class="cadre" id="scanCadre" tabindex="0" aria-label="Facture scannée">
+    {% if scan.mime != 'application/pdf' %}
+    <img src="{{ BASE }}/scans/{{ scan.id }}/fichier" alt="Facture scannée">
+    {% elif images_pdf %}
+    {% for n in range(1, ([scan.pages, 6]|min) + 1) %}<img src="{{ BASE }}/scans/{{ scan.id }}/page/{{ n }}" alt="Facture scannée, page {{ n }}"{% if n > 1 %} loading="lazy"{% endif %}>{% endfor %}
+    {% if scan.pages > 6 %}<p>Les 6 premières pages sont montrées ici ; le bouton en haut à droite ouvre le document entier.</p>{% endif %}
+    {% else %}
+    <iframe src="{{ BASE }}/scans/{{ scan.id }}/fichier" title="Facture scannée"></iframe>
+    {% endif %}
+  </div>
+  {% if scan.texte %}
+  <details>
+    <summary>Voir le texte lu sur le scan</summary>
+    <pre>{{ scan.texte_montre }}</pre>
+  </details>
+  {% endif %}
+</aside>
+{% endif %}
 <form method="POST" id="docForm" enctype="multipart/form-data">
 <input type="hidden" name="type" value="{{ doc_type }}">
 {% if origine %}<input type="hidden" name="origine_id" value="{{ origine.id }}">{% endif %}
@@ -40,7 +141,7 @@
 <div>
   <div class="card">
     <div class="card-header">
-      <h2>{{ dt.label }} — {{ 'modification' if doc else 'création' }}</h2>
+      <h2>{{ dt.label }} — {{ 'modification' if doc else ('à vérifier' if scan else 'création') }}</h2>
       {% if origine %}<span class="aide">d'après {{ DOC_TYPES[origine.type].label|lower }} {{ origine.numero }}</span>{% endif %}
     </div>
     <div class="card-body">
@@ -52,6 +153,7 @@
           {% else %}
           <label>N° du document du fournisseur *</label>
           <input type="text" name="numero" value="{{ numero }}" required maxlength="40" placeholder="Numéro figurant sur la facture reçue">
+          {% if du_scan %}<span class="aide {{ 'lu-oui' if numero else 'lu-non' }}">{{ 'Lu sur le scan : à vérifier' if numero else 'Non trouvé sur le scan' }}</span>{% endif %}
           {% endif %}
         </div>
         <div class="form-group">
@@ -65,19 +167,35 @@
             {% for c in clients %}
             <option value="{{ c.id }}" data-rs="{{ c.rs_taux|nb }}" {% if tiers_sel == c.id %}selected{% endif %}>{{ c.raison_sociale }}</option>
             {% endfor %}
+            {% if scan %}<option value="nouveau" data-rs="0" {% if tiers_sel == 'nouveau' %}selected{% endif %}>+ Nouveau fournisseur…</option>{% endif %}
           </select>
-          {% if not clients %}
+          {% if scan %}
+          {# Fournisseur encore inconnu : créé à l'enregistrement, sans quitter la facture (vues_scans._fournisseur_nouveau) #}
+          <div class="nouveau-tiers" id="nouveauTiers"{% if tiers_sel != 'nouveau' %} hidden{% endif %}>
+            <input type="text" name="nouveau_nom" value="{{ pre.nouveau_nom }}" maxlength="200" placeholder="Nom du fournisseur" aria-label="Nom du nouveau fournisseur"{% if tiers_sel == 'nouveau' %} required{% endif %}>
+            <input type="text" name="nouveau_mf" value="{{ pre.nouveau_mf }}" maxlength="60" placeholder="Matricule fiscal (facultatif)" aria-label="Matricule fiscal du nouveau fournisseur">
+            <span class="aide">Ce fournisseur sera ajouté à votre liste à l'enregistrement.</span>
+          </div>
+          {% if du_scan %}
+          <span class="aide {{ 'lu-oui' if lu and lu.tiers_id else 'lu-non' }}">
+            {%- if lu and lu.tiers_id %}Reconnu sur le scan par son {{ 'matricule fiscal' if lu.tiers_par == 'matricule' else 'nom' }} : à vérifier
+            {%- elif tiers_sel == 'nouveau' %}Fournisseur absent de votre liste : vérifiez son nom et son matricule, lus sur le scan
+            {%- else %}Non reconnu sur le scan : choisissez-le{% endif %}</span>
+          {% endif %}
+          {% endif %}
+          {% if not clients and not scan %}
           <span class="aide" style="color:var(--bad)">Aucun {{ tiers_label|lower }} enregistré —
             <a href="{{ BASE }}/{{ tiers_label|lower }}s/new">en créer un d'abord</a></span>
           {% endif %}
         </div>
         <div class="form-group">
           <label>Date du document</label>
-          <input type="date" name="date_doc" value="{{ doc.date_doc if doc else today }}">
+          <input type="date" name="date_doc" value="{{ doc.date_doc if doc else (pre.date_doc if pre and pre.date_doc else today) }}">
+          {% if du_scan %}<span class="aide {{ 'lu-oui' if pre.date_doc else 'lu-non' }}">{{ 'Lue sur le scan : à vérifier' if pre.date_doc else "Non trouvée sur le scan : c'est la date d'aujourd'hui qui est proposée" }}</span>{% endif %}
         </div>
         <div class="form-group">
           <label>Date d'échéance</label>
-          <input type="date" name="date_echeance" value="{{ (doc.date_echeance or '') if doc else '' }}">
+          <input type="date" name="date_echeance" value="{{ (doc.date_echeance or '') if doc else (pre.date_echeance if pre else '') }}">
           {% if payable %}<span class="aide">Laissée vide : {{ cabinet.delai_paiement }} jours après la date du document.</span>{% endif %}
         </div>
 
@@ -119,7 +237,7 @@
         {% if avec_champ_timbre %}
         <div class="form-group" style="justify-content:flex-end">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
-            <input type="checkbox" name="avec_timbre" {% if doc and doc.avec_timbre %}checked{% elif not doc and doc_type == 'facture' %}checked{% elif not doc and origine and origine.avec_timbre %}checked{% endif %} style="width:auto">
+            <input type="checkbox" name="avec_timbre" {% if doc and doc.avec_timbre %}checked{% elif pre and pre.timbre %}checked{% elif not doc and doc_type == 'facture' %}checked{% elif not doc and origine and origine.avec_timbre %}checked{% endif %} style="width:auto">
             Timbre fiscal ({{ "%.3f"|format(cabinet.timbre) }} TND)
           </label>
         </div>
@@ -132,9 +250,9 @@
 
         {% if achat %}
         <div class="form-group full">
-          <label>Pièces jointes — {{ 'facture du fournisseur numérisée' if doc_type == 'achat' else 'document numérisé' }}</label>
+          <label>{{ 'Autres pièces à joindre' if scan else 'Pièces jointes — ' ~ ('facture du fournisseur numérisée' if doc_type == 'achat' else 'document numérisé') }}</label>
           <input type="file" name="pieces" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,application/pdf,image/*">
-          <span class="aide">PDF ou image, 10 Mo au maximum par fichier.{% if doc %} Les fichiers choisis s'ajoutent à ceux déjà joints.{% endif %}</span>
+          <span class="aide">{% if scan %}Le scan affiché sera joint à la facture tout seul. Ajoutez ici d'autres documents s'il y en a (bon de livraison…). {% endif %}PDF ou image, 10 Mo au maximum par fichier.{% if doc %} Les fichiers choisis s'ajoutent à ceux déjà joints.{% endif %}</span>
         </div>
         {% endif %}
       </div>
@@ -208,19 +326,26 @@
         <div class="total-row"><span>Total TTC</span><span id="tot-ttc">0.000</span></div>
         <div class="total-row" id="timbre-row" style="display:none"><span>Timbre fiscal</span><span id="tot-timbre">0.000</span></div>
         <div class="total-row net"><span>Net à payer</span><span id="tot-net">0.000 TND</span></div>
+        {% if scan and lu and lu.net %}
+        {# Le total écrit sur la facture, tel que la lecture l'a trouvé : comparé au net calculé à chaque changement #}
+        <div class="total-row lu-total"><span>Total lu sur le scan</span><span id="tot-lu" data-net="{{ '%.3f'|format(lu.net) }}">{{ '%.3f'|format(lu.net) }} TND</span></div>
+        <div id="lu-ecart" role="status"></div>
+        {% endif %}
         <div class="total-row retenue" id="rs-row" style="display:none"><span>Retenue à la source</span><span id="tot-rs">0.000</span></div>
         <div class="total-row retenue" id="rs-tva-row" style="display:none"><span>Retenue de TVA</span><span id="tot-rs-tva">0.000</span></div>
         <div class="total-row retenue" id="apres-row" style="display:none;border-bottom:0;font-weight:700;color:var(--ink)"><span>{{ 'À verser' if achat else 'À encaisser' }} après retenue</span><span id="tot-apres">0.000</span></div>
       </div>
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:8px">
         <button type="submit" class="btn btn-success" style="width:100%">Enregistrer</button>
-        <a href="{{ BASE }}/documents{% if doc %}/{{ doc.id }}{% elif origine %}/{{ origine.id }}{% else %}?type={{ doc_type }}{% endif %}" class="btn btn-secondary" style="width:100%">Annuler</a>
+        <a href="{{ BASE }}/documents{% if doc %}/{{ doc.id }}{% elif origine %}/{{ origine.id }}{% else %}?type={{ doc_type }}{% endif %}" class="btn btn-secondary" style="width:100%">{{ 'Plus tard' if scan else 'Annuler' }}</a>
+        {% if scan %}<span class="aide" style="text-align:center">« Plus tard » garde le scan dans la liste des factures à vérifier.</span>{% endif %}
       </div>
     </div>
   </div>
 </div>
 </div>
 </form>
+{% if scan %}</div>{% endif %}
 {% endblock %}
 
 {% block extra_script %}
@@ -274,6 +399,14 @@ function calcTotals() {
   voir('rs-row', rs > 0);
   voir('rs-tva-row', rsTva > 0);
   voir('apres-row', rs > 0 || rsTva > 0);
+  // Facture scannée : le net calculé est comparé au total lu sur le scan
+  const lu = document.getElementById('tot-lu'), ecart = document.getElementById('lu-ecart');
+  if (lu && ecart) {
+    const difference = Math.abs(r3(net - parseFloat(lu.dataset.net)));
+    ecart.className = difference < 0.0005 ? 'bon' : 'ecart';
+    ecart.textContent = difference < 0.0005 ? 'Identique au net à payer calculé.'
+      : `Écart de ${difference.toFixed(3)} TND avec le net à payer calculé : vérifiez les lignes et le timbre.`;
+  }
 }
 
 // Catalogue : une désignation connue remplit le prix et le taux de TVA
@@ -339,6 +472,26 @@ if (NOUVEAU && selTiers && selRs) {
     selRs.value = [...selRs.options].find(o => parseFloat(o.value) === parseFloat(t)).value;
     calcTotals();
   });
+}
+
+// Facture scannée : un fournisseur absent de la liste se saisit ici, et sera créé à l'enregistrement
+const zoneNouveau = document.getElementById('nouveauTiers');
+if (zoneNouveau && selTiers) {
+  const basculer = () => {
+    zoneNouveau.hidden = selTiers.value !== 'nouveau';
+    champ('nouveau_nom').required = selTiers.value === 'nouveau';
+  };
+  selTiers.addEventListener('change', basculer);
+  basculer();
+}
+// Facture scannée : agrandir ou réduire l'image du scan (elle défile dans son cadre)
+const cadreScan = document.getElementById('scanCadre');
+if (cadreScan) {
+  let zoom = 1;
+  document.querySelectorAll('[data-zoom]').forEach(bouton => bouton.addEventListener('click', () => {
+    zoom = Math.min(4, Math.max(1, zoom + (bouton.dataset.zoom === '1' ? 0.5 : -0.5)));
+    cadreScan.querySelectorAll('img').forEach(image => { image.style.width = (zoom * 100) + '%'; });
+  }));
 }
 
 calcTotals();

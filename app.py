@@ -333,6 +333,27 @@ CREATE TABLE IF NOT EXISTS pieces (
 );
 CREATE INDEX IF NOT EXISTS pieces_document_idx ON pieces (document_id);
 
+-- Factures d'achat scannées (PDF, image, photo). Le fichier reçu attend ici d'être vérifié : le texte que la
+-- lecture y a trouvé sert à préremplir le formulaire d'achat. Une fois la facture enregistrée, le fichier devient
+-- sa pièce jointe (table pieces) et document_id dit laquelle : le même scan ne crée jamais deux factures.
+--   etat : 'recu' (pas encore lu), 'lu', 'illisible' ; moyen : 'pdf' (texte du PDF) ou 'image' (caractères reconnus)
+CREATE TABLE IF NOT EXISTS scans (
+    id          SERIAL PRIMARY KEY,
+    nom         TEXT NOT NULL,
+    mime        TEXT NOT NULL,
+    taille      INTEGER NOT NULL,
+    contenu     BYTEA NOT NULL,
+    pages       INTEGER NOT NULL DEFAULT 1,
+    etat        TEXT NOT NULL DEFAULT 'recu',
+    moyen       TEXT NOT NULL DEFAULT '',
+    texte       TEXT NOT NULL DEFAULT '',
+    remarque    TEXT NOT NULL DEFAULT '',
+    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+    ajoute_par  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS scans_document_idx ON scans (document_id);
+
 -- Historique des e-mails : envois de documents, relances d'impayés, essais
 CREATE TABLE IF NOT EXISTS envois (
     id           SERIAL PRIMARY KEY,
@@ -417,7 +438,7 @@ RE_IDENTIFIANT = re.compile(r'[A-Za-z0-9._@-]{3,40}')
 MSG_IDENTIFIANT = "L'identifiant doit faire 3 à 40 caractères (lettres, chiffres, . _ - @)."
 # Tables et vues propres à une société (dans cet ordre, les vues se suppriment sans erreur)
 TABLES_SOCIETE = ('societe', 'users', 'journal', 'tiers', 'exercices', 'documents', 'lignes', 'meta',
-                  'reglements', 'articles', 'pieces', 'envois')
+                  'reglements', 'articles', 'pieces', 'envois', 'scans')
 VUES_SOCIETE = ('v_avoirs_lies', 'v_regle', 'v_totaux', 'v_lignes')
 
 SCHEMA_PLATEFORME = """
@@ -1456,6 +1477,7 @@ import vues_base          # noqa: E402,F401  tableau de bord, paramètres, tiers
 import vues_etats         # noqa: E402,F401  TVA et exports comptables
 import vues_courriel      # noqa: E402,F401  envoi par e-mail et relances
 import vues_plateforme    # noqa: E402,F401  console de la plateforme : sociétés et opérateurs
+import vues_scans         # noqa: E402,F401  factures d'achat scannées : envoi, lecture, saisie vérifiée
 from vues_documents import DOC_SELECT, load_doc, load_totaux, synthese  # noqa: E402,F401
 
 # ─── DÉMARRAGE ────────────────────────────────────────────────────────────────

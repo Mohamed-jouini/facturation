@@ -22,6 +22,26 @@
     .filter-group { flex:1 1 140px; min-width:0; }
     .filter-group select, .filter-group input { width:100%; }
   }
+  /* ── Factures scannées : envoi d'un fichier ou d'une photo, et scans en attente de vérification ── */
+  .scan-choix { display:flex; flex-direction:column; gap:10px; white-space:normal; }
+  .scan-choix p { font-size:13px; line-height:1.5; color:var(--ink); }
+  .scan-choix label.btn { position:relative; width:100%; cursor:pointer; color:inherit; }
+  .scan-choix label.btn-primary { color:#fff; }
+  .scan-choix label.btn:focus-within { outline:2px solid var(--gold); outline-offset:2px; }
+  /* Champ de fichier caché sous son bouton : il reste atteignable au clavier */
+  .scan-choix input[type="file"] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; padding:0; border:0; font-size:16px; }
+  .scan-choix .photo-tel { display:none; }
+  @media (hover:none) and (pointer:coarse) { .scan-choix .photo-tel { display:inline-flex; } }      /* téléphone, tablette : l'appareil photo */
+  .scan-attente { display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .scan-attente:last-child { border-bottom:0; }
+  .scan-attente > .ic { width:22px; height:22px; color:var(--gold-2); }
+  .scan-attente .quoi { flex:1 1 220px; min-width:0; overflow-wrap:anywhere; }
+  .scan-attente .quoi strong { display:block; font-size:13.5px; }
+  .scan-attente .quoi .muted { font-size:12px; margin-top:2px; }
+  .scan-attente .lu { font-size:12.5px; margin-top:4px; color:var(--ink); }
+  .scan-attente .lu.rien { color:var(--bad); }
+  .scan-attente .boutons { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  @media screen and (max-width:700px) { .scan-attente { padding:12px 14px; } .scan-attente .boutons { width:100%; justify-content:flex-end; } }
 </style>
 {% endblock %}
 
@@ -40,10 +60,70 @@
     <button type="button" class="btn btn-secondary bascule-filtres" aria-controls="filtres" aria-expanded="{{ 'true' if filtre_actif else 'false' }}"
             onclick="this.setAttribute('aria-expanded', document.getElementById('filtres').classList.toggle('ouvert'))">{{ ico('parametres') }} Filtres{% if filtre_actif %} ·{% endif %}</button>
     {% if not lecture_seule %}
+    {% if doc_type == 'achat' %}
+    {# Facture d'un fournisseur scannée ou photographiée : le logiciel la lit, puis ouvre le formulaire d'achat rempli (vues_scans.py) #}
+    <details class="pop" id="popScan">
+      <summary class="btn btn-success">{{ ico('scanner') }} Scanner une facture</summary>
+      <div class="boite">
+        <form method="POST" action="{{ BASE }}/scans" enctype="multipart/form-data" id="formScan" class="scan-choix">
+          <p>Choisissez la facture du fournisseur : un <strong>PDF</strong>, une <strong>image</strong> ou une <strong>photo</strong>.
+            Le logiciel la lit et remplit la facture d'achat ; vous vérifiez, puis vous enregistrez.</p>
+          <label class="btn btn-primary photo-tel">{{ ico('photo') }} Prendre une photo
+            <input type="file" name="scans" accept="image/*" capture="environment" aria-label="Prendre la facture en photo"></label>
+          <label class="btn btn-secondary">{{ ico('document') }} Choisir un fichier
+            <input type="file" name="scans" accept="application/pdf,image/*,.pdf,.jpg,.jpeg,.png,.webp,.gif" multiple aria-label="Choisir le fichier de la facture"></label>
+          <div class="muted" style="font-size:11.5px;line-height:1.5">10 Mo au maximum par fichier. Plusieurs fichiers à la fois : une facture par fichier.
+            {% if lecture_manque() %}<br><strong>Sur ce serveur, la lecture automatique est incomplète</strong> ({{ lecture_manque() }}) : le scan sera joint, et ce qui n'a pas pu être lu se saisira à la main.{% endif %}</div>
+        </form>
+      </div>
+    </details>
+    {% endif %}
     <a href="{{ BASE }}/documents/new?type={{ doc_type }}" class="btn btn-primary">{{ ico('plus') }} {{ dt.label }}</a>
     {% endif %}
   </div>
 </div>
+
+{% if doc_type == 'achat' %}
+{% set attente = scans_en_attente() %}
+{% if attente %}
+<div class="card" id="scans">
+  <div class="card-header"><h2>{{ ico('scanner') }} Factures scannées à vérifier</h2><span class="badge-total">{{ attente|length }}</span></div>
+  {% for s in attente %}
+  <div class="scan-attente">
+    {{ ico('document' if s.mime == 'application/pdf' else 'image') }}
+    <div class="quoi">
+      <strong>{{ s.nom }}</strong>
+      <div class="muted">Reçue le {{ s.created_at.astimezone().strftime('%d/%m/%Y à %H:%M') }}{% if s.ajoute_par %} par {{ s.ajoute_par }}{% endif %} · {{ s.taille|taille }}</div>
+      {% if s.lu and s.lu.trouves %}
+      {# Fournisseur : celui de la liste qui a été reconnu ; sinon « nouveau » si la facture porte un matricule fiscal inconnu #}
+      <div class="lu">Lu : {{ s.fournisseur or (('nouveau fournisseur' ~ (' (' ~ s.lu.nouveau.nom ~ ')' if s.lu.nouveau.nom else '')) if s.lu.nouveau and s.lu.nouveau.matricule else 'fournisseur à choisir') }}{% if s.lu.numero %} · n° {{ s.lu.numero }}{% endif %}{% if s.lu.date %} · {{ s.lu.date|date_fr }}{% endif %}{% if s.lu.net %} · {{ s.lu.net|tnd }} TND{% endif %}</div>
+      {% elif s.etat == 'recu' %}
+      <div class="lu">Pas encore lue : elle le sera à son ouverture.</div>
+      {% else %}
+      <div class="lu rien">Lecture automatique sans résultat{% if s.remarque %} ({{ s.remarque }}){% endif %} : à saisir à la main, le scan sous les yeux.</div>
+      {% endif %}
+    </div>
+    <div class="boutons">
+      {% if not lecture_seule %}
+      {% if s.etat == 'recu' %}
+      <form method="POST" action="{{ BASE }}/scans/{{ s.id }}/lire" data-attente="Lecture de la facture en cours…">
+        <button type="submit" class="btn btn-primary btn-sm">Vérifier et enregistrer</button>
+      </form>
+      {% else %}
+      <a href="{{ BASE }}/scans/{{ s.id }}/new" class="btn btn-primary btn-sm">Vérifier et enregistrer</a>
+      {% endif %}
+      <form method="POST" action="{{ BASE }}/scans/{{ s.id }}/delete" onsubmit="return confirm('Supprimer cette facture scannée ? Elle n\'est pas encore enregistrée dans les achats.')">
+        <button type="submit" class="btn btn-danger btn-sm" title="Supprimer" aria-label="Supprimer">{{ ico('supprimer') }}</button>
+      </form>
+      {% else %}
+      <a href="{{ BASE }}/scans/{{ s.id }}/fichier" target="_blank" class="btn btn-secondary btn-sm">{{ ico('voir') }} Voir</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
 
 <div class="filter-bar{% if filtre_actif %} ouvert{% endif %}" id="filtres">
   <form method="GET">
@@ -157,4 +237,55 @@
     </table>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_script %}
+{% if doc_type == 'achat' and not lecture_seule %}
+<script>
+// ── Facture scannée : dès que le fichier est choisi (ou la photo prise), il part au serveur ──
+// Une photo est d'abord réduite ici (2 400 points de côté au plus, en JPEG) : l'envoi reste rapide sur une connexion
+// lente, l'image est remise droite (une photo prise en hauteur est souvent enregistrée couchée, avec la seule mention
+// de son sens, que le lecteur de caractères ne lit pas), et le fichier gardé avec la facture reste léger.
+(function () {
+  var formulaire = document.getElementById('formScan');
+  if (!formulaire) { return; }
+  var COTE = 2400, LOURD = { 'image/jpeg': 700 * 1024, 'image/png': 1536 * 1024, 'image/webp': 1536 * 1024 };
+  function reduire(fichier) {
+    return new Promise(function (rendre) {
+      if (!LOURD[fichier.type] || !window.createImageBitmap) { rendre(fichier); return; }
+      createImageBitmap(fichier, { imageOrientation: 'from-image' }).then(function (image) {
+        var echelle = Math.min(1, COTE / Math.max(image.width, image.height));
+        if (echelle === 1 && fichier.size <= LOURD[fichier.type]) { rendre(fichier); return; }
+        var toile = document.createElement('canvas');
+        toile.width = Math.round(image.width * echelle);
+        toile.height = Math.round(image.height * echelle);
+        var dessin = toile.getContext('2d');
+        dessin.fillStyle = '#fff';
+        dessin.fillRect(0, 0, toile.width, toile.height);
+        dessin.imageSmoothingQuality = 'high';
+        dessin.drawImage(image, 0, 0, toile.width, toile.height);
+        toile.toBlob(function (octets) {
+          if (!octets || (octets.size >= fichier.size && echelle === 1)) { rendre(fichier); return; }
+          rendre(new File([octets], fichier.name.replace(/\.[A-Za-z0-9]{1,5}$/, '') + '.jpg', { type: 'image/jpeg' }));
+        }, 'image/jpeg', 0.85);
+      }).catch(function () { rendre(fichier); });
+    });
+  }
+  formulaire.querySelectorAll('input[type="file"]').forEach(function (champ) {
+    champ.addEventListener('change', function () {
+      if (!champ.files.length) { return; }
+      window.attente(champ.files.length > 1 ? 'Envoi des factures en cours…' : 'Lecture de la facture en cours…');
+      Promise.all(Array.prototype.map.call(champ.files, reduire)).then(function (prets) {
+        try {
+          var lot = new DataTransfer();
+          prets.forEach(function (f) { lot.items.add(f); });
+          champ.files = lot.files;
+        } catch (e) { /* navigateur ancien : les fichiers partent tels quels */ }
+        formulaire.submit();
+      });
+    });
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

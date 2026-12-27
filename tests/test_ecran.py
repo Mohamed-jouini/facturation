@@ -96,8 +96,21 @@ post(c, '/parametres/email', {'email_signature_position': 'gauche', 'email_signa
 SIGNATURE_ZONE = ('<span style="color:#1f3864;font-family:Garamond,Georgia,\'Times New Roman\',serif;font-size:13px"><b><i>Prénom Nom</i></b></span>'
                   '<br><i>Responsable commercial</i><br>Mobile : +216 00 000 000 – E-mail : commercial@exemple-distribution.tn')
 LOGO_COURRIEL = 'data:image/png;base64,' + base64.b64encode(c.get('/logo/logo-courriel.png').data).decode()   # le logo des e-mails (aperçu de la signature)
+# Factures scannées en attente de vérification (leur lecture est contrôlée dans test_lecture.py) : une photo déjà lue, d'un
+# fournisseur absent de la liste — le formulaire propose de le créer —, et un PDF que rien n'a pu lire. Noms et raisons longs.
+SCAN = image_png(1240, 1754, (250, 250, 248, 255))          # une feuille A4 à 150 points par pouce
+TEXTE_SCAN = '\n'.join(['Établissements Ben Exemple et Fils — Menuiserie Aluminium et Vitrerie du Cap Bon', "45 rue de l'Artisanat, 8000 Nabeul",
+                        'MF : 1357913/N/A/C/000', f'FACTURE N° 2026/0047-MENUISERIE   Nabeul, le {(J - timedelta(days=5)).strftime("%d/%m/%Y")}',
+                        'Total H.T.   2 450,000', 'T.V.A. 7%   171,500', 'Timbre   1,000', 'Net à payer TTC   2 622,500'])
+b.sql("""INSERT INTO scans (nom, mime, taille, contenu, etat, moyen, texte, ajoute_par) VALUES (%s, 'image/png', %s, %s, 'lu', 'image', %s, 'sami.comptable')""",
+      ('Photo de la facture du menuisier prise au téléphone le 27 décembre.png', len(SCAN), SCAN, TEXTE_SCAN))
+b.sql("""INSERT INTO scans (nom, mime, taille, contenu, etat, remarque, ajoute_par) VALUES ('scan-imprimante-du-bureau-0042.pdf', 'application/pdf', 22, %s, 'illisible', %s, 'admin')""",
+      (b'%PDF-1.4 essai des ecrans', "l'outil qui change un PDF en images (pdftoppm) n'est pas installé sur le serveur"))
+SCAN_LU, SCAN_ILLISIBLE = (s['id'] for s in b.rows("SELECT id FROM scans ORDER BY id"))
+SCAN_INTEGRE = 'data:image/png;base64,' + base64.b64encode(SCAN).decode()
 integrer_logo = lambda page: re.sub(r'src="/logo/logo-courriel\.png\?[^"]*"', f'src="{LOGO_COURRIEL}"',   # noqa: E731
-                                    re.sub(r'src="/logo/logo\.png\?v=\d+p?"', f'src="{LOGO_INTEGRE}"', page))
+                                    re.sub(r'src="/logo/logo\.png\?v=\d+p?"', f'src="{LOGO_INTEGRE}"',
+                                           re.sub(r'<img src="/scans/\d+/fichier"', f'<img src="{SCAN_INTEGRE}"', page)))
 pf = b.plateforme()
 anonyme = A.app.test_client()
 check('données de démonstration en place', b.one("SELECT COUNT(*) n FROM documents")['n'] == 4 and b.one("SELECT COUNT(*) n FROM reglements")['n'] >= 1
@@ -109,7 +122,7 @@ check("logo envoyé sans préparation : le logiciel l'a vérifié lui-même et l
 SOCIETE = ['/', '/documents?type=facture', '/documents?type=devis', '/documents?type=achat', f'/documents/{FA}', f'/documents/{FA}/edit',
            '/documents/new?type=facture', '/documents/new?type=achat', '/clients', '/clients/new', f'/clients/{MINISTERE}/edit',
            f'/clients/{MINISTERE}/releve', '/fournisseurs', '/articles', '/articles/new', '/echeancier', '/retenues', '/tva', '/exports',
-           '/parametres', '/utilisateurs', '/exercices', '/journal', '/compte']
+           '/parametres', '/utilisateurs', '/exercices', '/journal', '/compte', f'/scans/{SCAN_LU}/new', f'/scans/{SCAN_ILLISIBLE}/new']
 CONSOLE = ['/plateforme', '/plateforme/societes/test', '/plateforme/operateurs', '/plateforme/journal', '/plateforme/compte']
 CONNEXION = ['/login', '/plateforme/login']
 pages, illisibles = {}, []
@@ -129,7 +142,7 @@ IMPRIME_12, IMPRIME_40 = (integrer_logo(c.get('/documents/%d/pdf' % creer(
     'facture', CLINIQUE, jour(-2), [(f'Prestation numéro {i + 1}', 1, 100, 19) for i in range(n)], avec_timbre='on')).text) for n in (12, 40))
 # En plus grand, un échantillon suffit : la mise en page ne dépend plus de l'écran
 GRANDS = ['/', '/documents?type=facture', f'/documents/{FA}', '/documents/new?type=facture', '/clients', '/tva', '/parametres', '/utilisateurs',
-          '/compte', '/plateforme', '/plateforme/societes/test', '/login']
+          '/compte', '/plateforme', '/plateforme/societes/test', '/login', '/documents?type=achat', f'/scans/{SCAN_LU}/new']
 LARGEURS = {320: list(pages), 380: list(pages), 768: GRANDS, 1280: GRANDS}
 
 # ═══ Scripts de mesure, ajoutés à la fin de chaque page ═══
@@ -405,6 +418,7 @@ FLECHE_ESSAI = '<script>(function () {' + RELEVE + r"""
     r.formulaireQuitte = trajet(['/', L, N, '/clients'], [], 3, -1);           // formulaire quitté sans enregistrer : on y revient
     r.menuPuisRetour = trajet(['/', L, D, '/'], [], 3, -1);                    // tableau de bord par le menu : la flèche ramène à la fiche
     r.sansPageUtile = trajet([L, D, L], [], 2, -1);                            // rien d'utile plus loin : la page reste affichée
+    r.scan = trajet(['/', '/documents?type=achat', '/scans/7/new', '/documents/9'], ['k2'], 3, -1);     // facture scannée vérifiée puis enregistrée
     r.autreFormulaire = [FLECHE.passage(pages(['/', '/parametres', '/x']), 1, ['k1']),      // une page qui n'est pas de saisie
                          FLECHE.passage(pages(['/', '/clients/4/edit', '/clients']), 1, ['k1']),
                          FLECHE.passage(pages(['/', '/clients/4/edit', '/clients']), 1, [])];
@@ -493,8 +507,38 @@ PNG_ESSAI = '<script>(async function () {' + RELEVE + (r"""
 })();</script>""" % (json.dumps({nom: 'data:image/png;base64,' + base64.b64encode(f).decode() for nom, f in FICHIERS_PNG.items()}),
                      json.dumps(list(A_ECRIRE)), PL, PH))
 
+# Facture scannée : le scan à côté du formulaire (ou au-dessus, sur téléphone), l'image qu'on agrandit dans son cadre,
+# le fournisseur à créer qui se montre et se cache, le total lu sur le scan comparé au net calculé à chaque changement
+SCAN_ESSAI = '<script>(function () {' + RELEVE + r"""
+  var d = document, r = {};
+  try {
+    var vue = d.querySelector('.scan-vue').getBoundingClientRect(), saisie = d.getElementById('docForm').getBoundingClientRect();
+    r.place = vue.right <= saisie.left + 1 ? 'a cote' : (vue.bottom <= saisie.top + 1 ? 'au-dessus' : 'autre');
+    var cadre = d.getElementById('scanCadre'), image = cadre.querySelector('img'), plus = d.querySelector('[data-zoom="1"]'), moins = d.querySelector('[data-zoom="-1"]');
+    r.imageDansLeCadre = Math.round(image.getBoundingClientRect().width) === cadre.clientWidth && image.naturalWidth === 1240;
+    plus.click(); plus.click();
+    r.agrandie = [image.style.width, cadre.scrollWidth > cadre.clientWidth + 1, d.documentElement.scrollWidth <= innerWidth];
+    moins.click(); moins.click(); moins.click();
+    r.reduite = [image.style.width, cadre.scrollWidth > cadre.clientWidth + 1];
+    var liste = d.getElementById('clientSelect'), zone = d.getElementById('nouveauTiers'), nom = d.querySelector('[name="nouveau_nom"]');
+    var change = function (valeur) { liste.value = valeur; liste.dispatchEvent(new Event('change', { bubbles: true })); return [zone.hidden, nom.required]; };
+    r.nouveau = [liste.value, zone.hidden, nom.required, nom.value.slice(0, 27), d.querySelector('[name="nouveau_mf"]').value];
+    r.connu = change(liste.options[1].value);
+    r.denouveau = change('nouveau');
+    var ecart = d.getElementById('lu-ecart'), prix = d.querySelector('[name="pu_0"]');
+    r.compte = [d.getElementById('tot-net').textContent, d.getElementById('tot-lu').textContent.trim(), ecart.className, ecart.textContent];
+    prix.value = '2451'; prix.dispatchEvent(new Event('input', { bubbles: true }));
+    r.ecart = [d.getElementById('tot-net').textContent, ecart.className, ecart.textContent];
+    r.colonnes = Array.prototype.map.call(d.querySelectorAll('#lignesTable thead th'), function (th) { return getComputedStyle(th).display === 'none' ? 0 : 1; }).join('');
+    r.hors = releve().n; r.glisse = releve().glisse;
+  } catch (e) { r.erreur = String(e && e.stack || e); }
+  noter(r);
+})();</script>"""
+
 # nom de l'essai : (page, script ajouté à la fin, largeur et hauteur du cadre)
 ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?type=facture'], LIGNE, 380, 560),
+          'scan': (pages[f'/scans/{SCAN_LU}/new'], SCAN_ESSAI, 1280, 800), 'scan téléphone': (pages[f'/scans/{SCAN_LU}/new'], SCAN_ESSAI, 380, 700),
+          'scanner une facture': (pages['/documents?type=achat'], FENETRE, 380, 560),
           'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
           'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
           'signature': (pages['/parametres'], SIGNATURE_ESSAI, 380, 560), 'signature large': (pages['/parametres'], SIGNATURE_ESSAI, 1100, 700),
@@ -508,7 +552,7 @@ class Lente(http.server.BaseHTTPRequestHandler):
     """Sert une image après quelques secondes : tant qu'elle n'est pas arrivée, le navigateur attend avant de
     rendre la page, ce qui laisse aux essais animés le temps de se dérouler en temps réel."""
     def do_GET(self):
-        time.sleep(5)
+        time.sleep(8)                 # de la marge : plus de cent cadres à rendre, et la machine peut être occupée
         self.send_response(200)
         self.send_header('Content-Type', 'image/gif')
         self.end_headers()
@@ -626,7 +670,7 @@ check('saisie : une ligne ajoutée reçoit les mêmes libellés que la première
 check("saisie : la ligne ajoutée ne dépasse pas ; le bouton qui la retire dit ce qu'il fait",
       e.get('n') == 0 and e.get('page') == 380 and 'Retirer la ligne' in str(e.get('retirer')) and e.get('fin') == e.get('avant'), e)
 
-for nom in ('envoyer', 'mot de passe'):
+for nom in ('envoyer', 'mot de passe', 'scanner une facture'):
     e = mesures.get(f'essai|{nom}') or {}
     z, ecran = e.get('zone') or [0, 0, 0, 0], e.get('ecran') or [0, 0]
     check(f"fenêtre « {nom} » : en bas de l'écran, entière, par-dessus la page",
@@ -680,6 +724,24 @@ x = e.get('actuel') or {}
 check("logo : le logo en place est montré sur l'olive de l'en-tête, avec le bouton pour le retirer",
       x.get('taille') == [220, 66] and x.get('fond') == OLIVE and x.get('retirer') is True, x)
 
+# ═══ Facture scannée : le scan et le formulaire, sur ordinateur et sur téléphone ═══
+for nom, place, colonnes in (('scan', 'a cote', '11101011'), ('scan téléphone', 'au-dessus', None)):
+    e = mesures.get(f'essai|{nom}') or {}
+    check(f'{nom} : le scan est {place.replace("a cote", "à côté")} du formulaire, son image tient dans son cadre, rien ne dépasse',
+          'erreur' not in e and e.get('place') == place and e.get('imageDansLeCadre') is True and e.get('hors') == 0, e)
+    check(f"{nom} : l'image s'agrandit dans son cadre (elle y défile) sans élargir la page, puis revient à sa taille",
+          e.get('agrandie') == ['200%', True, True] and e.get('reduite') == ['100%', False], (e.get('agrandie'), e.get('reduite')))
+    check(f'{nom} : fournisseur à créer proposé avec le nom et le matricule lus ; ses champs se cachent dès qu\'un fournisseur connu est choisi',
+          e.get('nouveau') == ['nouveau', False, True, 'Établissements Ben Exemple ', '1357913N/A/C/000'] and e.get('connu') == [True, False]
+          and e.get('denouveau') == [False, True], (e.get('nouveau'), e.get('connu'), e.get('denouveau')))
+    check(f'{nom} : le total lu sur le scan est comparé au net calculé, à chaque changement',
+          e.get('compte') == ['2622.500 TND', '2622.500 TND', 'bon', 'Identique au net à payer calculé.']
+          and e.get('ecart') == ['2623.570 TND', 'ecart', 'Écart de 1.070 TND avec le net à payer calculé : vérifiez les lignes et le timbre.'], (e.get('compte'), e.get('ecart')))
+    if colonnes:
+        check(f'{nom} : à côté du scan, le tableau des lignes ne montre ni la remise ni le total hors taxes de chaque ligne', e.get('colonnes') == colonnes, e.get('colonnes'))
+x = m(380, '/documents?type=achat')
+check("liste des factures d'achat sur téléphone : les scans en attente tiennent dans l'écran", x.get('n') == 0 and x.get('page') == 380 and x.get('glisse') == [], x)
+
 # ═══ Flèche « Précédent » du navigateur : formulaires enregistrés, fiches supprimées et pages déjà revues sont sautés ═══
 e = mesures.get('essai|fleche') or {}
 L_, D_ = '/documents?type=facture', '/documents/3'
@@ -689,6 +751,7 @@ check('flèche : après une modification enregistrée, un clic ramène à la lis
 check("flèche : après la création d'un document, le formulaire enregistré est sauté ; un formulaire quitté sans enregistrer ne l'est pas",
       e.get('creation') == [L_ + '@1', '/@0'] and e.get('formulaireQuitte') == ['/documents/new?type=facture@2', L_ + '@1', '/@0'],
       (e.get('creation'), e.get('formulaireQuitte')))
+check("flèche : le formulaire d'une facture scannée, une fois enregistré, est sauté lui aussi", e.get('scan') == ['/documents?type=achat@1', '/@0'], e.get('scan'))
 check("flèche : après une suppression, la fiche supprimée et les copies de la liste sont sautées ; s'il n'y a rien d'utile plus loin, la page reste",
       e.get('suppression') == ['/@0'] and e.get('sansPageUtile') == [D_ + '@1', L_ + '@0'], (e.get('suppression'), e.get('sansPageUtile')))
 check('flèche : une page revue plusieurs fois (liste, fiche après chaque action) ne reparaît qu’une fois, à sa dernière visite',

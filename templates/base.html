@@ -310,8 +310,18 @@
       table.t-cartes td input, table.t-cartes td select { width: 100%; font-size: 16px; padding: 9px 10px; }
       table.t-cartes td.empty { display: block; }
     }
+    /* ── Attente : voile montré pendant un envoi qui dure (lecture d'une facture scannée) ── */
+    .attente { position: fixed; inset: 0; z-index: 200; display: none; place-items: center; padding: 20px; background: rgba(30,32,25,.55); }
+    .attente.visible { display: grid; }
+    .attente > div { background: var(--card); border-radius: 14px; padding: 22px 26px; max-width: 340px; text-align: center; box-shadow: 0 14px 36px rgba(0,0,0,.3); }
+    .attente i { display: block; width: 34px; height: 34px; margin: 0 auto 12px; border: 3px solid var(--gold-soft); border-top-color: var(--gold); border-radius: 50%;
+                 animation: attente-tourne .9s linear infinite; }
+    .attente b { display: block; font-size: 15px; margin-bottom: 4px; }
+    .attente span { font-size: 12.5px; color: var(--ink-2); }
+    @keyframes attente-tourne { to { transform: rotate(360deg); } }
     @media print {
       .side, .barre, .voile, .flash-zone, .no-print { display: none !important; }
+      .attente { display: none !important; }
       .app { display: block; } body { background: #fff; }
       .card { box-shadow: none; break-inside: avoid; }
       .print-seul { display: block; }
@@ -390,7 +400,7 @@
       {{ lien('/clients', 'clients', 'Clients', p.startswith('/clients')) }}
       <div class="grp">Achats</div>
       {{ lien('/documents?type=commande_achat', 'commande_achat', 'Bons de commande', t == 'commande_achat') }}
-      {{ lien('/documents?type=achat', 'achat', "Factures d'achat", t in ('achat', 'avoir_achat')) }}
+      {{ lien('/documents?type=achat', 'achat', "Factures d'achat", t in ('achat', 'avoir_achat') or p.startswith('/scans')) }}
       {{ lien('/fournisseurs', 'fournisseurs', 'Fournisseurs', p.startswith('/fournisseurs')) }}
       <div class="grp">Suivi</div>
       {{ lien('/echeancier', 'echeancier', 'Échéancier', p.startswith('/echeancier')) }}
@@ -431,6 +441,20 @@
   </main>
 </div>
 {% endif %}
+<div class="attente" id="attente" role="status" aria-live="polite"><div><i></i><b></b><span>Cela peut prendre quelques secondes. Ne fermez pas la page.</span></div></div>
+<script>
+  // Envoi qui dure (lecture d'une facture scannée) : un voile dit ce qui se passe jusqu'à l'arrivée de la page suivante.
+  // Un formulaire le demande par data-attente="message" ; un script, par window.attente('message').
+  window.attente = function (message) {
+    var voile = document.getElementById('attente');
+    voile.querySelector('b').textContent = message;
+    voile.classList.add('visible');
+  };
+  document.addEventListener('submit', function (e) {
+    var message = e.target && e.target.getAttribute && e.target.getAttribute('data-attente');
+    if (message && !e.defaultPrevented) { window.attente(message); }
+  });
+</script>
 <script>
   // Page ressortie de la mémoire du navigateur par les flèches « retour » ou « avance » : on la redemande
   // au serveur. Après une déconnexion, l'ancien écran ne réapparaît donc jamais. Le rechargement est signalé

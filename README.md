@@ -12,7 +12,7 @@ numérotation, ses utilisateurs) ; l'hébergeur les crée et les suit depuis une
 |---|---|
 | **Plusieurs sociétés** | Un espace par société cliente, entièrement séparé des autres ; connexion avec un **code société** ; console de la plateforme pour créer, suspendre ou supprimer une société (voir « Plusieurs sociétés » plus bas) |
 | **Ventes** | Chaîne devis → bon de commande → bon de livraison → facture → avoir, numérotation automatique par exercice, impression et PDF, montant en lettres, timbre fiscal, verrouillage |
-| **Achats** | Fournisseurs, bons de commande fournisseurs, factures d'achat (numéro du fournisseur), avoirs, **pièces jointes** (facture numérisée en PDF ou photo) |
+| **Achats** | Fournisseurs, bons de commande fournisseurs, factures d'achat (numéro du fournisseur), avoirs, **pièces jointes** (facture numérisée en PDF ou photo). **Factures scannées** : le PDF, le scan ou la photo d'une facture de fournisseur est lu par le logiciel, qui prépare la facture d'achat à vérifier (voir « Factures d'achat scannées ») |
 | **Catalogue** | Articles et services avec prix de vente, prix d'achat et TVA : la désignation tapée sur une ligne remplit le prix et le taux |
 | **Règlements** | Paiements partiels (espèces, chèque, virement, traite, carte), reste dû par facture, **échéancier** par ancienneté, **relevé de compte** par client ou fournisseur |
 | **Retenue à la source** | Taux par facture (et retenue de TVA), calcul sur la facture, constatée au règlement, **certificat** imprimable pour le fournisseur, **état mensuel** des retenues opérées et subies |
@@ -97,6 +97,57 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
 Les taux proposés et l'inclusion du timbre dans la base se règlent dans Paramètres. Ils dépendent
 des lois de finances : **faites-les valider par votre comptable**, de même que le certificat par
 rapport au modèle officiel en vigueur.
+
+### Factures d'achat scannées
+
+Dans **Factures d'achat**, le bouton **« Scanner une facture »** reçoit la facture d'un fournisseur :
+un PDF reçu par e-mail, le fichier sorti d'un scanner, ou une photo (sur téléphone, « Prendre une
+photo » ouvre l'appareil). Le logiciel la lit, puis ouvre le formulaire d'achat **déjà rempli**, le
+scan affiché à côté (au-dessus sur téléphone), avec de quoi l'agrandir.
+
+- **Ce qu'il propose** : le fournisseur (reconnu par son matricule fiscal, sinon par son nom), le
+  numéro de la facture, sa date, son échéance, le timbre, et une ligne par taux de TVA
+  (« Achats — TVA 19 % »). Sous les totaux, le **total lu sur le scan** est comparé au net à payer
+  calculé, à chaque changement.
+- **Rien n'est enregistré sans vérification.** Chaque champ dit s'il vient du scan (« Lu sur le
+  scan : à vérifier ») ; on corrige si besoin, puis « Enregistrer » crée la facture d'achat, et le
+  scan devient sa pièce jointe. « Plus tard » laisse le scan dans la liste **Factures scannées à
+  vérifier**, en haut des factures d'achat : on l'y reprend, ou on l'y supprime.
+- **Les montants ne sont proposés que si le compte est bon** : bases + TVA (+ timbre) = le total
+  écrit sur la facture, et chaque TVA = sa base × son taux. Sinon le logiciel montre seulement le
+  total qu'il a lu et laisse saisir les lignes : il ne devine pas.
+- **Fournisseur inconnu** : si la facture porte un matricule fiscal absent de la liste, le
+  formulaire propose « Nouveau fournisseur » avec le nom et le matricule lus ; il est créé à
+  l'enregistrement, sans quitter la facture.
+- **Lecture impossible** (photo floue, écriture à la main, PDF protégé par un mot de passe…) : le
+  scan reste joint, un message dit pourquoi, et la saisie se fait à la main, le scan sous les yeux.
+  « Relire le scan » retente la lecture.
+- **Plusieurs fichiers à la fois** : une facture par fichier ; ils attendent dans la liste et
+  chacun est lu à son ouverture. 40 scans en attente au plus, 10 Mo par fichier.
+
+Comment il lit — tout se passe sur le serveur, rien n'est envoyé ailleurs :
+
+- un **PDF produit par un logiciel** contient son texte : il est lu directement, en une fraction
+  de seconde, sans erreur de lecture ;
+- une **image**, une **photo** ou un **PDF sorti d'un scanner** passe par un lecteur de caractères
+  (Tesseract, en français) ; les pages d'un PDF scanné sont d'abord changées en images (poppler).
+  Comptez quelques secondes par page. Une image difficile est relue jusqu'à trois fois, de trois
+  façons, et les lectures sont croisées : chaque valeur est prise à celle qui l'a trouvée.
+
+Pour qu'une photo soit bien lue : la feuille à plat, bien éclairée, sans ombre, cadrée au plus près
+et prise bien en face. La photo est réduite et remise droite par le téléphone avant l'envoi. Un
+scanner (200 à 300 points par pouce) donne les meilleurs résultats. L'écriture à la main n'est pas
+lue.
+
+Limites à connaître : les lignes d'articles ne sont pas reprises une à une (une ligne par taux de
+TVA suffit à la comptabilité des achats) ; la TVA est recalculée par le logiciel à partir de la
+base, ce qui peut donner un millime d'écart avec la facture — l'écart est alors affiché sous les
+totaux ; une facture en devises, ou dont les montants n'ont pas leurs trois décimales, n'est pas
+proposée.
+
+L'adresse `/healthz/lecture` (lisible sans connexion, comme `/healthz`) dit si le serveur a tout
+ce qu'il faut : elle répond `lecture ok` après un essai complet (une page d'essai fabriquée en
+PDF, changée en image, lue, vérifiée), sinon ce qui manque.
 
 ### E-mail et relances
 
@@ -381,7 +432,7 @@ Ce qui est en place dans l'application :
 | Droits | 3 rôles vérifiés côté serveur à chaque requête ; désactivation d'un compte immédiate |
 | Requêtes | Protection CSRF (origine vérifiée sur toute modification), requêtes SQL paramétrées, HTML échappé, seul le nom de domaine configuré est accepté |
 | Navigateur | En-têtes `Content-Security-Policy`, `X-Frame-Options`, `nosniff`, `no-store`, HSTS ; HTTP redirigé vers HTTPS |
-| Fichiers | Logo et pièces jointes : type vérifié sur le contenu réel du fichier (PDF et images seulement), 10 Mo par fichier ; noms nettoyés |
+| Fichiers | Logo, pièces jointes et factures scannées : type vérifié sur le contenu réel du fichier (PDF et images seulement), 10 Mo par fichier ; noms nettoyés. Un scan est lu par des outils lancés à part (Tesseract, poppler, lecteur de PDF), limités dans le temps et sans les secrets du serveur dans leur environnement ; le texte qui en sort n'est qu'une proposition, nettoyée de tout caractère invisible, que l'utilisateur vérifie avant d'enregistrer |
 | E-mail et exports | Adresses validées, en-têtes protégés contre l'injection, mot de passe d'envoi jamais réaffiché ; aucune formule ne peut passer dans un fichier Excel ou CSV ; exports tracés dans le journal |
 | Traçabilité | Menu **Journal** (administrateurs) : connexions, échecs, blocages, refus d'accès et toutes les modifications, avec utilisateur, adresse IP et heure ; conservé 400 jours, sans aucun mot de passe. Un journal par société, plus celui de la plateforme ; les interventions de la plateforme chez une société figurent dans le journal de celle-ci |
 | Conteneurs | Application en utilisateur non-root, sans capacités Linux ; PostgreSQL sur un réseau interne, jamais exposé à Internet ; journaux Docker limités en taille |
@@ -502,6 +553,14 @@ gpg --decrypt facturna-AAAAMMJJ-HHMMSS.sql.gz.gpg | gunzip > facturna.sql
   ```bash
   sudo docker compose exec app python -c "import pdf; print(len(pdf.html_vers_pdf('<p>essai</p>')), 'octets')"
   ```
+- **Une facture scannée n'est pas lue** : le message affiché après l'envoi dit pourquoi, et
+  « Voir le texte lu sur le scan », sous l'image, montre ce que le logiciel a réellement lu. Pour
+  l'état du serveur lui-même, ouvrir `https://votre-domaine/healthz/lecture` : `lecture ok`, ou ce
+  qui manque (lecteur de caractères, sa langue française, outil des PDF scannés — tous installés
+  par `mettre-a-jour.sh` avec l'image Docker). Dans le conteneur :
+  ```bash
+  sudo docker compose exec app python -c "import lecture; print(lecture.etat())"
+  ```
 - **Relances automatiques** : `sudo docker compose logs relances` montre chaque passe quotidienne,
   une ligne par société.
 - **Taille des sauvegardes** : les pièces jointes sont dans la base, donc dans chaque sauvegarde
@@ -518,6 +577,9 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Le tableau de bord, les paramètres, les tiers, le catalogue | `vues_base.py` |
 | La TVA, les exports | `vues_etats.py` |
 | L'envoi d'e-mails, les relances | `vues_courriel.py` |
+| Les factures d'achat scannées : envoi, liste d'attente, formulaire rempli, enregistrement | `vues_scans.py` (pages `/scans/…`) ; le bouton et la liste d'attente sont dans `templates/documents.html`, le scan à côté du formulaire dans `templates/document_form.html` (tout ce qui est entre `{% if scan %}`) |
+| La lecture d'un scan : du fichier à son texte | `lecture.py` : `lire` choisit le chemin (texte du PDF, ou reconnaissance des caractères), `reconnaitre` appelle Tesseract, `lignes_tsv` remet ses mots en lignes d'après leur place sur la feuille, `LECTURES` donne les façons de relire une image difficile. Les outils sont lancés à part par `_lancer`, avec un délai et un environnement sans secrets : gardez cette façon de faire pour tout nouvel outil |
+| Ce que le logiciel propose d'après le texte d'un scan | `facture_lue.py` : `_numero`, `_dates_du_texte`, `_fournisseur`, `_totaux`, réunis par `analyser`. Règle à garder : mieux vaut ne rien proposer qu'une valeur douteuse — les montants ne sortent que si le compte est bon. Après un changement, `python tests/lancer.py lecture` rejoue l'analyse sur de vraies sorties de Tesseract (dossier `tests/lectures/`) |
 | La signature des e-mails : ce qui est gardé d'un collage, la place et la taille du logo | `courriel.py`, partie « Signature mise en forme » : `lire_signature` relit un collage et n'en retient que le texte et sa mise en forme, `signature_html` la réécrit, `bloc_signature` place le logo (tailles dans `LOGO_AFFICHE`). La zone de saisie et l'aperçu sont dans `templates/parametres.html` ; l'aperçu est fabriqué par le serveur (`/parametres/signature`), avec le même code que l'e-mail |
 | La console de la plateforme (sociétés, opérateurs) | `vues_plateforme.py` |
 | Une icône du menu ou d'un bouton | `icones.py` (dessins), puis `{{ ico('nom') }}` dans la page |
@@ -554,7 +616,9 @@ python tests/lancer.py
 Ils démarrent leur propre PostgreSQL jetable, envoient les e-mails à un faux serveur local et
 fabriquent de vrais PDF avec Chrome, Edge ou Chromium. La suite `test_espaces.py` crée deux
 sociétés et vérifie que rien ne passe de l'une à l'autre, puis sauvegarde et restaure la base
-avec `pg_dump` et `psql`. La suite `test_ecran.py` affiche une trentaine d'écrans dans ce même
+avec `pg_dump` et `psql`. La suite `test_lecture.py` rejoue la lecture des factures scannées sur
+de vraies sorties de Tesseract (dossier `tests/lectures/`, factures inventées) et avec de faux
+outils : ni Tesseract ni poppler ne sont nécessaires sur votre poste. La suite `test_ecran.py` affiche une trentaine d'écrans dans ce même
 navigateur, à la largeur d'un téléphone (320 et 380 px), d'une tablette et d'un ordinateur : elle
 échoue si quelque chose dépasse de l'écran, si un champ fait moins de 16 px, ou si le menu
 coulissant ne s'ouvre plus. Si vous ajoutez un écran, ajoutez son adresse à la liste en tête de
@@ -570,6 +634,9 @@ vues_reglements.py   règlements, échéancier, relevés de compte, retenues à 
 vues_base.py         tableau de bord, paramètres, tiers, catalogue, exercices
 vues_etats.py        état de TVA et exports
 vues_courriel.py     envoi par e-mail et relances
+vues_scans.py        factures d'achat scannées : envoi, liste d'attente, saisie vérifiée, état de la lecture
+lecture.py           lecture d'un scan : texte d'un PDF, reconnaissance des caractères d'une image (Tesseract, poppler)
+facture_lue.py       ce que dit le texte d'une facture : numéro, dates, fournisseur, montants qui se recoupent
 relances.py          service de relances automatiques, société par société
 icones.py            icônes au trait de l'interface (une seule famille, sans emoji ni fichier externe)
 logo.py              logo d'une société : recadré et passé en clair pour les documents, version des e-mails (PNG, sans bibliothèque d'images)
@@ -582,7 +649,7 @@ migrate_sqlite.py    reprise de l'ancienne base SQLite dans l'espace d'une soci�
 templates/           pages HTML
 static/              logo du logiciel, icônes (onglet, écran d'accueil du téléphone) et manifest.json
 tests/               tests automatiques (python tests/lancer.py)
-Dockerfile           image de l'application (gunicorn, Chromium, utilisateur non-root)
+Dockerfile           image de l'application (gunicorn, Chromium, Tesseract et poppler pour les scans, utilisateur non-root)
 docker-compose.yml   db + app + relances + caddy
 Caddyfile            reverse proxy HTTPS
 install.sh           installation Ubuntu 24.04

@@ -5,8 +5,11 @@ WORKDIR /app
 
 # Chromium fabrique les PDF joints aux e-mails (même rendu que l'impression à l'écran).
 # Polices : Liberation pour le texte, DejaVu en secours pour un caractère inhabituel.
+# Factures d'achat scannées (lecture.py) : Tesseract reconnaît les caractères d'une image ou d'une photo, en français ;
+# pdftoppm (poppler-utils) change en images les pages d'un PDF sorti d'un scanner. Tout se fait sur le serveur.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core \
+      tesseract-ocr tesseract-ocr-fra poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

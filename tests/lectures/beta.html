@@ -1,0 +1,50 @@
+<!doctype html><html lang="fr"><meta charset="utf-8">
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 10.5pt; margin: 14mm 15mm; color: #111; }
+  .haut { display: flex; justify-content: space-between; align-items: flex-start; }
+  .logo { width: 34mm; height: 16mm; background: #1d4e89; border-radius: 3mm; color: #fff; font-weight: 700; font-size: 20pt; display: grid; place-items: center; }
+  h1 { font-size: 20pt; letter-spacing: 1px; margin: 0 0 3mm; color: #1d4e89; }
+  .petit { font-size: 9pt; line-height: 1.45; color: #333; }
+  .cadre { border: 1px solid #999; padding: 3mm 4mm; width: 78mm; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8mm; }
+  th { background: #1d4e89; color: #fff; font-size: 9pt; padding: 2mm; text-align: left; }
+  td { border-bottom: 1px solid #ccc; padding: 2mm; font-size: 9.5pt; }
+  .n { text-align: right; white-space: nowrap; }
+  .totaux { margin-left: auto; width: 82mm; margin-top: 6mm; }
+  .totaux td { border: 1px solid #999; }
+  .totaux tr:last-child td { font-weight: 700; background: #e8eef6; }
+  .pied { position: absolute; bottom: 10mm; left: 15mm; right: 15mm; border-top: 1px solid #999; padding-top: 2mm; font-size: 8pt; text-align: center; color: #444; }
+</style>
+<div class="haut">
+  <div>
+    <div class="logo">BETA</div>
+    <div class="petit" style="margin-top:3mm"><b>Fournisseur Beta Électronique et Câblage</b><br>Zone industrielle Poudrière 2, 3000 Sfax<br>
+      Tél : 74 000 111 — Fax : 74 000 112<br>Matricule fiscal : 1112223C/A/M/000<br>RC : B0111222026</div>
+  </div>
+  <div style="text-align:right">
+    <h1>FACTURE</h1>
+    <div><b>N° FB-2026-00917</b></div>
+    <div>Date : 07/12/2026</div>
+    <div class="petit">Échéance : 06/01/2027</div>
+  </div>
+</div>
+<div style="display:flex;justify-content:flex-end;margin-top:8mm">
+  <div class="cadre petit"><b>Client :</b><br><b>Société Tunisienne de Distribution et de Services Informatiques</b><br>
+    12 rue du Lac Léman, Les Berges du Lac 2, 1053 Tunis<br>MF : 1234567A/A/M/000</div>
+</div>
+<table>
+  <tr><th>Réf.</th><th>Désignation</th><th class="n">Qté</th><th class="n">P.U. HT</th><th class="n">TVA</th><th class="n">Montant HT</th></tr>
+  <tr><td>CAB-6A</td><td>Câble réseau catégorie 6A, touret de 305 m</td><td class="n">2</td><td class="n">385,000</td><td class="n">19 %</td><td class="n">770,000</td></tr>
+  <tr><td>RJ45-100</td><td>Connecteurs RJ45 blindés (boîte de 100)</td><td class="n">4</td><td class="n">62,500</td><td class="n">19 %</td><td class="n">250,000</td></tr>
+  <tr><td>GOU-40</td><td>Goulotte PVC 40 × 60 mm, longueur 2 m</td><td class="n">20</td><td class="n">11,500</td><td class="n">19 %</td><td class="n">230,000</td></tr>
+</table>
+<table class="totaux">
+  <tr><td>Total HT</td><td class="n">1 250,000</td></tr>
+  <tr><td>TVA 19 %</td><td class="n">237,500</td></tr>
+  <tr><td>Timbre fiscal</td><td class="n">1,000</td></tr>
+  <tr><td>Net à payer (TND)</td><td class="n">1 488,500</td></tr>
+</table>
+<p class="petit" style="margin-top:8mm">Arrêtée la présente facture à la somme de : <b>mille quatre cent quatre-vingt-huit dinars et cinq cents millimes</b>.</p>
+<p class="petit">Mode de règlement : virement à 30 jours.</p>
+<div class="pied">Fournisseur Beta Électronique et Câblage — SARL au capital de 50 000 DT — RIB : 08 000 0001234567890 12 — contact@exemple-beta.tn</div>
+</html>

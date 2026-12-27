@@ -49,7 +49,7 @@ DROP VIEW IF EXISTS public.v_avoirs_lies, public.v_regle, public.v_totaux, publi
 DROP TABLE IF EXISTS public.espaces, public.plateforme_users, public.plateforme_journal, public.tentatives,
                      public.societe, public.users, public.journal, public.tiers, public.exercices,
                      public.documents, public.lignes, public.meta, public.reglements, public.articles,
-                     public.pieces, public.envois CASCADE;
+                     public.pieces, public.envois, public.scans CASCADE;
 -- NETTOYAGE-FIN
 SQL
 }

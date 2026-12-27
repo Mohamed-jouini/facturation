@@ -377,6 +377,41 @@ SIGNATURE_ESSAI = '<script>(async function () {' + RELEVE + r"""
   noter(r);
 })();</script>"""
 
+# Flèches « Précédent » et « Suivant » du navigateur : la règle qui désigne les pages de passage (script en tête de
+# base.html), essayée sur des historiques types. Chaque page y est notée [adresse, clé] ; « soumis » : les clés des
+# formulaires déjà enregistrés.
+FLECHE_ESSAI = '<script>(function () {' + RELEVE + r"""
+  var r = {};
+  try {
+    function pages(adresses) { return adresses.map(function (a, i) { return { adresse: a, cle: 'k' + i }; }); }
+    function trajet(adresses, soumis, depart, sens) {          // les pages montrées en appuyant sur la flèche jusqu'au bout
+      var p = pages(adresses), rang = depart, vues = [];
+      for (var n = 0; n < 20; n++) {
+        var arrivee = rang + sens;
+        if (arrivee < 0 || arrivee >= p.length) { break; }
+        if (FLECHE.passage(p, arrivee, soumis)) { var but = FLECHE.utile(p, arrivee, sens, soumis); if (but >= 0) { arrivee = but; } }
+        rang = arrivee; vues.push(adresses[rang] + '@' + rang);
+      }
+      return vues;
+    }
+    var L = '/documents?type=facture', D = '/documents/3', E = '/documents/3/edit', N = '/documents/new?type=facture';
+    r.outils = [typeof FLECHE.passage, typeof FLECHE.utile, typeof FLECHE.retour];
+    r.modification = trajet(['/', L, D, E, D], ['k3'], 4, -1);                 // fiche modifiée puis enregistrée
+    r.modificationAvance = trajet(['/', L, D, E, D], ['k3'], 0, 1);            // … et le même chemin par « Suivant »
+    r.creation = trajet(['/', L, N, '/documents/9'], ['k2'], 3, -1);           // nouveau document enregistré
+    r.suppression = trajet(['/', L, L, L], [], 3, -1);                         // fiche supprimée : son adresse ramène à la liste
+    r.deuxFiches = trajet(['/', L, '/documents/1', L, '/documents/2', L], [], 5, -1);     // deux fiches ouvertes depuis la même liste
+    r.actionSurLaFiche = trajet(['/', L, D, D, D], [], 4, -1);                 // deux actions enregistrées depuis la fiche
+    r.formulaireQuitte = trajet(['/', L, N, '/clients'], [], 3, -1);           // formulaire quitté sans enregistrer : on y revient
+    r.menuPuisRetour = trajet(['/', L, D, '/'], [], 3, -1);                    // tableau de bord par le menu : la flèche ramène à la fiche
+    r.sansPageUtile = trajet([L, D, L], [], 2, -1);                            // rien d'utile plus loin : la page reste affichée
+    r.autreFormulaire = [FLECHE.passage(pages(['/', '/parametres', '/x']), 1, ['k1']),      // une page qui n'est pas de saisie
+                         FLECHE.passage(pages(['/', '/clients/4/edit', '/clients']), 1, ['k1']),
+                         FLECHE.passage(pages(['/', '/clients/4/edit', '/clients']), 1, [])];
+  } catch (e) { r.erreur = String(e && e.stack || e); }
+  noter(r);
+})();</script>"""
+
 # La feuille telle que l'écran la montre, en millimètres : sa taille, le pied de page par rapport à son bord bas, la
 # hauteur du corps (marge du haut, contenu, place du pied), le resserrement choisi par le script de la page (--serre),
 # la hauteur d'une ligne du tableau, l'espace entre la fin du document et le pied, et ce que l'écran dit du nombre de pages.
@@ -463,6 +498,7 @@ ESSAIS = {'menu': (pages['/'], MENU, 380, 560), 'ligne': (pages['/documents/new?
           'envoyer': (pages[f'/documents/{FA}'], FENETRE, 380, 560), 'mot de passe': (pages['/utilisateurs'], FENETRE, 380, 560),
           'modale': (pages['/exercices'], MODALE, 380, 560), 'logo': (pages['/parametres'], LOGO_ESSAI, 380, 560),
           'signature': (pages['/parametres'], SIGNATURE_ESSAI, 380, 560), 'signature large': (pages['/parametres'], SIGNATURE_ESSAI, 1100, 700),
+          'fleche': (pages['/'], FLECHE_ESSAI, 380, 200),
           'imprime': (IMPRIME, IMPRESSION, 900, 700), 'feuille 12': (IMPRIME_12, FEUILLE_ESSAI, 900, 700),
           'feuille 40': (IMPRIME_40, FEUILLE_ESSAI, 900, 700), 'png': (pages['/compte'], PNG_ESSAI, 380, 200)}
 
@@ -643,6 +679,24 @@ check('logo : case décochée, il part recadré dans ses couleurs',
 x = e.get('actuel') or {}
 check("logo : le logo en place est montré sur l'olive de l'en-tête, avec le bouton pour le retirer",
       x.get('taille') == [220, 66] and x.get('fond') == OLIVE and x.get('retirer') is True, x)
+
+# ═══ Flèche « Précédent » du navigateur : formulaires enregistrés, fiches supprimées et pages déjà revues sont sautés ═══
+e = mesures.get('essai|fleche') or {}
+L_, D_ = '/documents?type=facture', '/documents/3'
+check('flèche : la règle est en place sur les pages du logiciel, sans erreur', 'erreur' not in e and e.get('outils') == ['function'] * 3, e.get('erreur', e.get('outils')))
+check('flèche : après une modification enregistrée, un clic ramène à la liste, un second au tableau de bord — de même par « Suivant »',
+      e.get('modification') == [L_ + '@1', '/@0'] and e.get('modificationAvance') == [L_ + '@1', D_ + '@4'], (e.get('modification'), e.get('modificationAvance')))
+check("flèche : après la création d'un document, le formulaire enregistré est sauté ; un formulaire quitté sans enregistrer ne l'est pas",
+      e.get('creation') == [L_ + '@1', '/@0'] and e.get('formulaireQuitte') == ['/documents/new?type=facture@2', L_ + '@1', '/@0'],
+      (e.get('creation'), e.get('formulaireQuitte')))
+check("flèche : après une suppression, la fiche supprimée et les copies de la liste sont sautées ; s'il n'y a rien d'utile plus loin, la page reste",
+      e.get('suppression') == ['/@0'] and e.get('sansPageUtile') == [D_ + '@1', L_ + '@0'], (e.get('suppression'), e.get('sansPageUtile')))
+check('flèche : une page revue plusieurs fois (liste, fiche après chaque action) ne reparaît qu’une fois, à sa dernière visite',
+      e.get('deuxFiches') == ['/documents/2@4', '/documents/1@2', '/@0'] and e.get('actionSurLaFiche') == [L_ + '@1', '/@0'],
+      (e.get('deuxFiches'), e.get('actionSurLaFiche')))
+check('flèche : elle ramène toujours à la page qu’on vient de quitter (tableau de bord ouvert par le menu → la fiche) ; seules les pages de saisie comptent comme formulaires',
+      e.get('menuPuisRetour') == [D_ + '@2', L_ + '@1', '/@0'] and e.get('autreFormulaire') == [False, True, False],
+      (e.get('menuPuisRetour'), e.get('autreFormulaire')))
 
 # ═══ Signature des e-mails : zone de saisie mise en forme, logo à gauche du texte, collage direct ═══
 for nom, largeur in (('signature large', 1100), ('signature', 380)):

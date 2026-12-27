@@ -10,6 +10,69 @@
   {# Téléphone : couleur de la barre du navigateur, et ajout à l'écran d'accueil comme une application #}
   <meta name="theme-color" content="#3A4030">
   <link rel="manifest" href="{{ BASE }}/static/manifest.json">
+  <script>
+  // ── Flèches « Précédent » et « Suivant » du navigateur : un chemin sans détours ──
+  // Le navigateur retient chaque page visitée ; en revenant en arrière, on retombait donc sur des pages sans intérêt :
+  // le formulaire qu'on vient d'enregistrer, la même fiche plusieurs fois (une par enregistrement), une fiche supprimée.
+  // Ici, une page atteinte par les flèches et qui n'a plus rien à montrer est une « page de passage » : on continue
+  // dans le même sens jusqu'à la première page utile. Rien n'est ajouté ni retiré à l'historique du navigateur, et
+  // l'on ne sort jamais du logiciel de cette façon : s'il n'y a pas de page utile plus loin, la page reste affichée.
+  // Placé en tête de page : une page de passage n'a pas le temps de s'afficher.
+  (function () {
+    var SAISIE = /\/(new|edit)$/;                        // pages de saisie : nouveau document, modification d'une fiche
+    // pages : l'historique, dans l'ordre — [{adresse, cle}] ; soumis : clés des formulaires déjà envoyés.
+    // Page de passage : un formulaire déjà enregistré, ou une adresse qui revient plus loin dans l'historique
+    // (seule la dernière visite d'une page compte : c'est elle qui montre ce qu'on y a fait en dernier).
+    function passage(pages, i, soumis) {
+      var page = pages[i], j;
+      if (SAISIE.test(page.adresse.split('?')[0]) && soumis.indexOf(page.cle) >= 0) { return true; }
+      for (j = i + 1; j < pages.length; j++) { if (pages[j].adresse === page.adresse) { return true; } }
+      return false;
+    }
+    // Rang de la page utile la plus proche de « rang », dans le sens donné (-1 : en arrière, 1 : en avant) ; -1 : aucune
+    function utile(pages, rang, sens, soumis) {
+      for (var i = rang + sens; i >= 0 && i < pages.length; i += sens) { if (!passage(pages, i, soumis)) { return i; } }
+      return -1;
+    }
+    var FLECHE = window.FLECHE = { passage: passage, utile: utile, retour: function () {} };
+    var nav = window.navigation, memoire, CLE = 'facturna-fleche';
+    if (!nav || !nav.currentEntry || typeof nav.entries !== 'function' || nav.currentEntry.index < 0) { return; }   // navigateur ancien
+    try { memoire = window.sessionStorage; memoire.getItem(CLE); } catch (e) { return; }
+    function lire() { try { return JSON.parse(memoire.getItem(CLE)) || {}; } catch (e) { return {}; } }
+    function ecrire(v) { try { memoire.setItem(CLE, JSON.stringify(v)); } catch (e) { /* mémoire pleine : sans effet */ } }
+    function adresse(u) { try { var a = new URL(u, location.href); return a.pathname + a.search; } catch (e) { return ''; } }
+    var avant = lire(), cle = nav.currentEntry.key, rang = nav.currentEntry.index, dernier = -1;
+    var pages = nav.entries().map(function (e) { return { adresse: e.url ? adresse(e.url) : '', cle: e.key }; });
+    var soumis = (avant.soumis || []).filter(function (k) { return pages.some(function (p) { return p.cle === k; }); });
+    pages.forEach(function (p, i) { if (p.cle === avant.cle) { dernier = i; } });      // la dernière page montrée
+    // Comment on est arrivé ici : par les flèches (« traverse »), ou par le rechargement qui suit une page ressortie
+    // de la mémoire du navigateur (voir « pageshow », en bas de page)
+    var mesure = (window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+    var arrivee = nav.activation ? nav.activation.navigationType : ({ back_forward: 'traverse', reload: 'reload' }[mesure.type] || 'push');
+    var parFleches = arrivee === 'traverse' || (arrivee === 'reload' && avant.retour === 1);
+    var sens = dernier < 0 || dernier === rang ? 0 : (rang > dernier ? 1 : -1);
+    if (parFleches && sens && rang < pages.length && passage(pages, rang, soumis)) {
+      var but = utile(pages, rang, sens, soumis);
+      if (but >= 0) {
+        ecrire({ cle: avant.cle, soumis: soumis });                    // la page d'où l'on vient reste le repère
+        document.documentElement.style.visibility = 'hidden';
+        setTimeout(function () { document.documentElement.style.visibility = ''; }, 2000);    // si le déplacement n'aboutit pas
+        history.go(but - rang);
+        return;
+      }
+    }
+    ecrire({ cle: cle, soumis: soumis });                              // page montrée : c'est d'elle qu'on repartira
+    FLECHE.retour = function () { var v = lire(); v.retour = 1; ecrire(v); };
+    // Formulaire de saisie envoyé : sa page devient une page de passage (pas un formulaire quitté sans enregistrer)
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      if (e.defaultPrevented || !f || String(f.method).toLowerCase() !== 'post' || !SAISIE.test(location.pathname)) { return; }
+      var v = lire();
+      v.soumis = (v.soumis || []).filter(function (k) { return k !== cle; }).concat(cle).slice(-40);
+      ecrire(v);
+    });
+  })();
+  </script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -370,8 +433,11 @@
 {% endif %}
 <script>
   // Page ressortie de la mémoire du navigateur par les flèches « retour » ou « avance » : on la redemande
-  // au serveur. Après une déconnexion, l'ancien écran ne réapparaît donc jamais.
-  window.addEventListener('pageshow', function (e) { if (e.persisted) { window.location.reload(); } });
+  // au serveur. Après une déconnexion, l'ancien écran ne réapparaît donc jamais. Le rechargement est signalé
+  // comme une arrivée par les flèches (script en tête de page : une page de passage est alors sautée).
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) { if (window.FLECHE) { window.FLECHE.retour(); } window.location.reload(); }
+  });
 
   (function () {
     // ── Téléphone : ouverture et fermeture du volet de menu ──

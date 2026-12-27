@@ -237,6 +237,11 @@ check("fiche supprimée par quelqu'un d'autre : page « introuvable » (la mémo
       autre.get(f'/documents/{dv}').status_code == 404 and '<title>Page introuvable' in autre.get(f'/documents/{dv}').text)
 r = c.get(f'/fournisseurs/{cid}/edit')
 check('adresse sans page, côté tiers : la page propose la liste la plus proche', r.status_code == 404 and 'href="/fournisseurs">← Fournisseurs</a>' in r.text)
+# Flèche « Précédent » du navigateur : la règle des pages de passage est en tête de chaque page du logiciel
+t = c.get('/').text
+check('flèche du navigateur : la règle est en tête de page (avant tout affichage), et une page ressortie de la mémoire du navigateur la prévient',
+      t.index('window.FLECHE = {') < t.index('<style>') < t.index('<body') and 'window.FLECHE.retour(); } window.location.reload();' in t
+      and 'window.FLECHE' in c.get(f'/documents/{fa}').text and 'window.FLECHE' not in A.app.test_client().get('/login').text)
 check('fichier absent, appel de données inconnu, visiteur non connecté : réponses ordinaires, sans page du logiciel',
       c.get('/static/absent.png').status_code == 404 and 'Page introuvable' not in c.get('/static/absent.png').text
       and c.get('/api/inconnu').status_code == 404 and 'Page introuvable' not in c.get('/api/inconnu').text

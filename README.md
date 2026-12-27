@@ -49,6 +49,14 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   — flèche « Précédent » du navigateur, onglet resté ouvert — ramène à la liste où elle figurait,
   avec un mot d'explication. Toute autre adresse qui ne mène à rien affiche une page du logiciel
   « Page introuvable », en français, avec le menu : jamais la page d'erreur brute du serveur.
+- **Flèche « Précédent » du navigateur : un chemin raccourci.** Elle ne repasse plus par les pages
+  qui n'ont plus rien à montrer : le formulaire qu'on vient d'enregistrer, une fiche supprimée, une
+  page déjà revue plus récemment (la liste rouverte entre deux fiches, la fiche réaffichée après
+  chaque action). Exemple : après avoir modifié une facture, un clic ramène à la liste d'où l'on
+  venait, un second au tableau de bord. Elle ramène toujours à la page qu'on vient de quitter, un
+  formulaire quitté sans enregistrer reste accessible, et l'on ne sort jamais du logiciel de cette
+  façon. La flèche « Suivant » suit la même règle. Avec un navigateur ancien (sans l'historique
+  consultable par les pages), la flèche garde son comportement habituel.
 
 ### Verrouiller une facture
 
@@ -513,6 +521,7 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Le recadrage et le passage en clair du logo d'une société | `logo.py` (au démarrage et pour un envoi brut, fichiers PNG) et le script de `templates/parametres.html` (à l'import, dans le navigateur) : gardez les deux d'accord |
 | Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` (onglet du navigateur), `icone-192.png` et `icone-512.png` (icône d'application). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom et de la même taille. Deux autres sont **pleins**, sans transparence, pour l'écran d'accueil des téléphones : `icone-apple.png` (180 × 180, iPhone) et `icone-pleine-512.png` (Android, symbole dans les 60 % du centre car le téléphone découpe les bords). À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
 | Le nom, les couleurs ou les icônes de l'application installée sur un téléphone | `static/manifest.json` |
+| Ce que saute la flèche « Précédent » du navigateur | `templates/base.html`, le script en tête de page : `passage` dit quelles pages sont « de passage » (formulaire de saisie déjà envoyé, adresse revue plus loin dans l'historique), `utile` cherche la page utile la plus proche. Une fiche supprimée, elle, est ramenée à sa liste par le serveur (`app.introuvable`). `python tests/lancer.py ecran` rejoue la règle sur des historiques types |
 | L'affichage sur téléphone | `templates/base.html`, les deux blocs `@media` en fin de `<style>` : sous 860 px le menu devient un volet coulissant, sous 700 px les textes grossissent et les tableaux passent en fiches. Un tableau de 5 colonnes ou plus passe en fiches tout seul ; sur la balise `<table>`, `data-cartes="oui"` le force et `data-cartes="non"` l'en empêche ; sur un `<th>`, `data-mobile="non"` masque la colonne sur téléphone et sur tablette (sous 860 px). N'écrivez pas de largeur fixe de plus de 260 px dans une page : elle sortirait d'un petit écran (les tests le vérifient) |
 | La page de connexion (carte à deux onglets, illustration, couleurs) | `templates/login.html` — mêmes couleurs que les écrans, reprises dans les variables `--olive`, `--or`, `--fond`, `--carte` en tête du fichier |
 | Le schéma de la base, la sécurité, les comptes, la séparation des sociétés | `app.py` |

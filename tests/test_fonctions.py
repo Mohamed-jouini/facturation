@@ -345,6 +345,35 @@ check("formulaire d'article", c.get(f"/articles/{sw['id']}/edit").status_code ==
 vieux = b.one("SELECT id FROM articles WHERE designation='Ancien modèle'")['id']
 post(c, f'/articles/{vieux}/delete')
 check('article supprimé du catalogue', b.one("SELECT COUNT(*) n FROM articles")['n'] == 2)
+# Retour sur une fiche supprimée (flèche « Précédent » du navigateur) : retour à sa liste, avec un mot d'explication
+r = c.get(f'/articles/{vieux}/edit')
+check('article supprimé revisité : retour au catalogue, avec son nom',
+      r.headers.get('Location') == '/articles'
+      and '<div class="flash warning">Article « Ancien modèle » : cette fiche a été supprimée. Vous voici de retour à la liste.</div>' in message(c, r),
+      (r.status_code, r.headers.get('Location')))
+post(c, '/clients/new', {'raison_sociale': 'Client <de passage> & Cie'})
+passage = b.one("SELECT id FROM tiers WHERE raison_sociale LIKE 'Client <de passage>%%'")['id']
+check('client sans document supprimé', 'Client supprimé.' in message(c, post(c, f'/clients/{passage}/delete')) and b.one("SELECT COUNT(*) n FROM tiers WHERE id=%s", (passage,))['n'] == 0)
+t = [message(c, c.get(f'/clients/{passage}{suite}')) for suite in ('/edit', '/releve')]
+check('client supprimé revisité (fiche, relevé) : retour à la liste des clients ; son nom est écrit tel quel, sans être interprété',
+      all('<div class="flash warning">Client « Client &lt;de passage&gt; &amp; Cie » : cette fiche a été supprimée. Vous voici de retour à la liste.</div>' in x
+          and '<title>Clients' in x for x in t)
+      and c.get(f'/fournisseurs/{passage}/edit').status_code == 404,
+      [(re.findall(r'<title>[^<]*', x), re.findall(r'<div class="flash[^>]*>[^<]*', x)) for x in t])
+# Seules les dernières suppressions sont retenues (la session reste légère) : au-delà, la page « introuvable »
+passagers = []
+for i in range(7):
+    post(c, '/articles/new', {'designation': f'Article de passage {i}', 'prix_vente': '1', 'tva': '19', 'actif': 'on'})
+    passagers.append(b.one("SELECT id FROM articles WHERE designation=%s", (f'Article de passage {i}',))['id'])
+    post(c, f'/articles/{passagers[-1]}/delete')
+with c.session_transaction() as memoire:
+    retenues = memoire.get('supprimes')
+check('mémoire des suppressions : six fiches au plus, les plus récentes',
+      [s[0] for s in retenues] == [f'/articles/{a}' for a in passagers[1:]] and all(len(s) == 3 and len(s[2]) <= 70 for s in retenues)
+      and c.get(f'/articles/{passagers[0]}/edit').status_code == 404 and 'href="/articles">← Articles</a>' in c.get(f'/articles/{passagers[0]}/edit').text
+      and c.get(f'/articles/{passagers[1]}/edit').headers.get('Location') == '/articles'
+      and c.get(f'/articles/{vieux}/edit').status_code == 404, retenues)
+check('catalogue inchangé par ces essais', b.one("SELECT COUNT(*) n FROM articles")['n'] == 2)
 
 # ═══ 5. BONS DE COMMANDE ET DE LIVRAISON ═══
 avant = contexte(A.synthese, J - timedelta(days=200), J)

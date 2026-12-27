@@ -45,6 +45,10 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   peut pas être annulée tant qu'elle porte des règlements : supprimez-les d'abord, ou créez un avoir.
   Pour une facture réellement remise au client, l'avoir reste la bonne solution : la numérotation
   reste continue.
+- Après une suppression (document, client, fournisseur, article), revenir sur la fiche supprimée
+  — flèche « Précédent » du navigateur, onglet resté ouvert — ramène à la liste où elle figurait,
+  avec un mot d'explication. Toute autre adresse qui ne mène à rien affiche une page du logiciel
+  « Page introuvable », en français, avec le menu : jamais la page d'erreur brute du serveur.
 
 ### Verrouiller une facture
 

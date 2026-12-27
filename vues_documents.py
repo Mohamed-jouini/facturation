@@ -19,7 +19,7 @@ import pdf
 from app import (APP_NAME, DOC_TYPES, ETATS, MODES_REGLEMENT,
                  MODES_RETENUE, NUM_FORMATS, RE_LOGO, TRANSFORMATIONS, TYPES_AUTO, TYPES_STATUT, app, date_fr,
                  dossier_logos, exercice_courant, get_rs_options, get_societe, get_tva_options, go, logo_pret, nb,
-                 one, q, rows, tnd, to_date, to_exercice, to_num)
+                 noter_suppression, one, q, rows, tnd, to_date, to_exercice, to_num)
 from montant_lettres import montant_en_lettres
 
 EPS = 0.0005                      # un demi-millime : seuil d'égalité entre deux montants
@@ -566,6 +566,8 @@ def document_delete(did):
         sync_statut(doc['origine_id'])
     # Le message est aussi la ligne du journal de sécurité (voir app.auditer) : il garde la trace des règlements effacés
     flash(f"{label} {doc['numero']} supprimé{avec}.", 'warning')
+    # Retour en arrière sur la fiche supprimée (flèche du navigateur) : ramené à cette liste, sans page d'erreur
+    noter_suppression(f'/documents/{did}', f"/documents?type={doc['type']}", f"{label} {doc['numero']}")
     return go(f"/documents?type={doc['type']}")
 
 

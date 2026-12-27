@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import date
 
-from outils import MDP, MDP_INITIAL, ORIGINE, Banc, connexion, doc_id, post
+from outils import MDP, MDP_INITIAL, ORIGINE, Banc, connexion, doc_id, message, post
 
 b = Banc()
 A, check = b.A, b.check
@@ -209,7 +209,38 @@ post(c, f'/documents/{fa}/delete'); check('suppression bloquée si verrouillé',
 post(c, f'/clients/{cid}/delete'); check('client avec documents non supprimable', b.one("SELECT 1 x FROM tiers WHERE id=%s", (cid,)) is not None)
 post(c, f'/exercices/{eid}/delete'); check('exercice avec documents non supprimable', b.one("SELECT 1 x FROM exercices WHERE id=%s", (eid,)) is not None)
 post(c, f'/documents/{dv}/delete'); check('devis supprimé, facture issue conservée', b.one("SELECT origine_id FROM documents WHERE id=%s", (fa3,)) == {'origine_id': None})
-check('document inexistant -> 404', c.get('/documents/99999').status_code == 404)
+# Retour sur une fiche supprimée (flèche « Précédent » du navigateur, onglet resté ouvert) : retour à sa liste
+r = c.get(f'/documents/{dv}')
+t = message(c, r)
+check("fiche supprimée revisitée : retour à la liste où elle figurait, avec un mot d'explication — plus de page d'erreur",
+      r.status_code == 302 and r.headers['Location'] == '/documents?type=devis' and 'Not Found' not in t
+      and re.search(r'<div class="flash warning">Devis \S+ : cette fiche a été supprimée\. Vous voici de retour à la liste\.</div>', t) is not None,
+      (r.status_code, r.headers.get('Location'), re.findall(r'<div class="flash[^>]*>[^<]*', t)))
+retours = [c.get(f'/documents/{dv}{suite}') for suite in ('/edit', '/pdf', '/fichier.pdf')]
+check('… de même pour sa page de modification, sa page imprimable et son PDF',
+      [r.headers.get('Location') for r in retours] == ['/documents?type=devis'] * 3)
+message(c, retours[-1])                  # la liste s'affiche, comme dans un navigateur : les messages en attente sont lus
+n_journal = b.one("SELECT COUNT(*) n FROM journal")['n']
+message(c, c.get(f'/documents/{dv}'))    # une simple visite de la fiche supprimée…
+r = post(c, f'/documents/{dv}/delete')   # … puis une action tentée sur elle
+derniere = b.one("SELECT action, detail FROM journal ORDER BY id DESC LIMIT 1")
+check('action tentée sur une fiche déjà supprimée : refusée avec la même explication, seule inscrite au journal (une simple visite ne l\'est pas)',
+      r.headers.get('Location') == '/documents?type=devis' and 'cette fiche a déjà été supprimée.</div>' in message(c, r)
+      and b.one("SELECT COUNT(*) n FROM journal")['n'] == n_journal + 1 and derniere['action'] == 'Refus'
+      and 'déjà été supprimée' in derniere['detail'], derniere)
+r = c.get('/documents/99999')
+check('document inexistant -> 404, sur une page du logiciel, en français, avec le menu (plus la page brute du serveur)',
+      r.status_code == 404 and '<title>Page introuvable' in r.text and "Cette page n'existe pas, ou n'existe plus." in r.text.replace('&#39;', "'")
+      and 'Not Found' not in r.text and 'class="side"' in r.text and 'href="/">Tableau de bord</a>' in r.text, r.text[:300])
+autre = b.client('admin', MDP)
+check("fiche supprimée par quelqu'un d'autre : page « introuvable » (la mémoire des suppressions est celle de chaque session)",
+      autre.get(f'/documents/{dv}').status_code == 404 and '<title>Page introuvable' in autre.get(f'/documents/{dv}').text)
+r = c.get(f'/fournisseurs/{cid}/edit')
+check('adresse sans page, côté tiers : la page propose la liste la plus proche', r.status_code == 404 and 'href="/fournisseurs">← Fournisseurs</a>' in r.text)
+check('fichier absent, appel de données inconnu, visiteur non connecté : réponses ordinaires, sans page du logiciel',
+      c.get('/static/absent.png').status_code == 404 and 'Page introuvable' not in c.get('/static/absent.png').text
+      and c.get('/api/inconnu').status_code == 404 and 'Page introuvable' not in c.get('/api/inconnu').text
+      and A.app.test_client().get('/documents/99999').status_code == 302)
 check('api next-numero', c.get('/api/next-numero?type=facture&exercice=2026').json == {'numero': 'FA-2026-0090'})
 check('api clients', c.get('/api/clients').json[0]['id'] == cid)
 

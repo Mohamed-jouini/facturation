@@ -11,8 +11,8 @@ from markupsafe import Markup
 import courriel
 import fichiers
 from app import (APP_NAME, BASE_PATH, DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
-                 exercice_courant, get_societe, get_tva_options, go, journal, logo_courriel, logo_pret, one,
-                 preparer_fichier_logo, q, rows, taille_png, to_date, to_num)
+                 exercice_courant, get_societe, get_tva_options, go, journal, logo_courriel, logo_pret,
+                 noter_suppression, one, preparer_fichier_logo, q, rows, taille_png, to_date, to_num)
 from vues_documents import DOC_SELECT, synthese
 
 COULEURS_ANNEAU = ['#3A4030', '#B8935A', '#D6BE94', '#8A8F74', '#E6DCC6']
@@ -363,8 +363,11 @@ def tiers_delete(kind, cid):
         flash(f"Suppression impossible : {nbd} document(s) sont rattachés à ce "
               f"{tt['label'].lower()}.", 'error')
     else:
+        tiers = one("SELECT raison_sociale FROM tiers WHERE id=%s AND type=%s", (cid, tt['type']))
         q("DELETE FROM tiers WHERE id=%s AND type=%s", (cid, tt['type']))
         flash(f"{tt['label']} supprimé.", 'warning')
+        if tiers:               # retour en arrière sur sa fiche : ramené à la liste, sans page d'erreur
+            noter_suppression(f'/{kind}/{cid}', f'/{kind}', f"{tt['label']} « {tiers['raison_sociale'][:50]} »")
     return go(f'/{kind}')
 
 
@@ -436,6 +439,7 @@ def article_delete(aid):
     # Les documents gardent leur propre copie des lignes : supprimer un article ne les touche pas
     q("DELETE FROM articles WHERE id=%s", (aid,))
     flash(f"Article « {article['designation'][:80]} » retiré du catalogue.", 'warning')
+    noter_suppression(f'/articles/{aid}', '/articles', f"Article « {article['designation'][:50]} »")
     return go('/articles')
 
 

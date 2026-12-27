@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{# Adresse qui ne mène à rien (app.introuvable) : fiche supprimée par quelqu'un d'autre, lien ancien, adresse mal tapée #}
+{% block title %}Page introuvable{% endblock %}
+{% block content %}
+<div class="card" style="max-width:620px;margin:32px auto 0">
+  <div class="card-header"><h2>Page introuvable</h2></div>
+  <div class="card-body">
+    <p style="font-size:15px;font-weight:600;margin-bottom:8px">Cette page n'existe pas, ou n'existe plus.</p>
+    <p class="muted" style="font-size:13px;line-height:1.6;margin-bottom:18px">
+      Si vous cherchiez une fiche — document, client, fournisseur, article —, elle a sans doute été supprimée.
+      Rien d'autre n'a changé : le menu et les listes restent à votre disposition.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% if proche %}<a class="btn btn-primary" href="{{ BASE }}{{ proche[0] }}">← {{ proche[1] }}</a>{% endif %}
+      {% if not console %}<a class="btn {{ 'btn-secondary' if proche else 'btn-primary' }}" href="{{ BASE }}/">Tableau de bord</a>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

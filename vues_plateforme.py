@@ -13,7 +13,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import (FENETRE_MIN, MARQUE_PLATEFORME, MSG_IDENTIFIANT, PREFIXE_SCHEMA, RE_CODE,
                  RE_IDENTIFIANT, _HASH_LEURRE, app, connexion_bloquee, creer_espace, go, journal_pf,
-                 mdp_erreur, noter_echec, one, q, rows, accueil_session, supprimer_espace)
+                 mdp_erreur, noter_echec, noter_suppression, one, oublier_suppression, q, rows, accueil_session,
+                 supprimer_espace)
 
 
 def _sq(code, texte):
@@ -118,6 +119,7 @@ def pf_societe_new():
         flash(erreur, 'error')
         return go('/plateforme#nouvelle')
     g.pf_espace = code
+    oublier_suppression(f'/plateforme/societes/{code}')        # code repris d'une société supprimée plus tôt
     flash(f"Société « {f.get('nom', '').strip()[:120]} » créée (code société : {code}). "
           f"Son administrateur « {admin} » devra choisir un nouveau mot de passe à sa première connexion.",
           'success')
@@ -225,6 +227,8 @@ def pf_societe_delete(code):
         supprimer_espace(code)
         flash(f"Société « {esp['nom']} » (code {code}) supprimée définitivement, avec toutes ses données.",
               'warning')
+        # Retour en arrière sur sa fiche (flèche du navigateur) : ramené à la liste des sociétés, sans page d'erreur
+        noter_suppression(f'/plateforme/societes/{code}', '/plateforme', f"Société « {esp['nom'][:50]} »")
         return go('/plateforme')
     return go(f'/plateforme/societes/{code}')
 

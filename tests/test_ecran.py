@@ -120,6 +120,8 @@ for client, urls in ((c, SOCIETE), (pf, CONSOLE), (anonyme, CONNEXION)):
             illisibles.append((u, r.status_code))
         pages[u] = integrer_logo(r.text)
 check(f'les {len(pages)} écrans répondent', illisibles == [], illisibles)
+# La page « introuvable » du logiciel (adresse sans fiche, code 404) : mesurée comme les autres sur téléphone
+pages['/documents/999999'] = integrer_logo(c.get('/documents/999999').text)
 IMPRIME = integrer_logo(c.get(f'/documents/{FA}/pdf').text)        # la facture telle qu'on l'imprime (feuille A4)
 # Deux autres factures, créées après la lecture des écrans (elles n'y figurent donc pas) : 12 lignes, à resserrer
 # pour tenir sur une feuille, et 40 lignes, qui en demandent plusieurs

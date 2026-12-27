@@ -460,6 +460,10 @@ codes = [post(pf, '/plateforme/societes/beta/utilisateurs/999/mot-de-passe', {'p
          post(pf, '/plateforme/societes/inconnue/etat', {'actif': '0'}).status_code, pf.get('/plateforme/societes/Alpha').status_code,
          pf.get('/plateforme/societes/soc_alpha').status_code, post(pf, '/plateforme/societes/public/delete', {'confirmation': 'public'}).status_code]
 check('console : compte ou société inconnus → introuvable', codes == [404] * 5, codes)
+t = pf.get('/plateforme/societes/inconnue').text
+check('console : la page « introuvable » est celle du logiciel, en français, et ramène à la liste des sociétés',
+      '<title>Page introuvable' in t and 'href="/plateforme">← Sociétés</a>' in t and 'Not Found' not in t and 'Tableau de bord' not in t
+      and 'Menu de la plateforme' in t, t[:300])
 r = post(pf, '/plateforme/societes/beta/admin', {'username': 'ADMIN', 'password': 'Urgence-Beta-55', 'confirmation': 'Urgence-Beta-55'})
 check('console : identifiant déjà pris dans la société refusé', 'existe déjà' in message(pf, r))
 r = post(pf, '/plateforme/societes/beta/admin', {'username': 'secours', 'nom': 'Compte de secours', 'password': 'Urgence-Beta-55', 'confirmation': 'Urgence-Beta-55'})
@@ -634,11 +638,19 @@ r = connexion(A.app.test_client(), 'admin', 'Beta-Definitif-22', code='beta')
 check('… les anciens comptes de beta ne se connectent plus (message habituel) et ses sessions sont coupées',
       r.status_code == 200 and 'incorrect' in r.text and bt.get('/').status_code == 302 and bt.get('/api/clients').status_code == 401)
 check('… suppression inscrite au journal de la plateforme', b.one("SELECT COUNT(*) n FROM public.plateforme_journal WHERE espace='beta' AND detail LIKE '%%supprimée définitivement%%'", code=None)['n'] == 1)
+r = pf.get('/plateforme/societes/beta')
+check("société supprimée revisitée (flèche « Précédent » du navigateur) : retour à la liste des sociétés, avec un mot d'explication",
+      r.headers.get('Location') == '/plateforme'
+      and re.search(r'<div class="flash warning">Société « [^»<]+ » : cette fiche a été supprimée\. Vous voici de retour à la liste\.</div>', message(pf, r)) is not None,
+      (r.status_code, r.headers.get('Location')))
 r = post(pf, '/plateforme/societes/new', nouvelle(code='beta', nom='Beta nouvelle', password=MDP_B, confirmation=MDP_B))
 check('code réutilisé plus tard : espace neuf et vide, sans rien de l\'ancienne société',
       r.headers.get('Location') == '/plateforme/societes/beta'
       and b.one("SELECT (SELECT COUNT(*) FROM documents) AS d, (SELECT COUNT(*) FROM tiers) AS t, (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM journal) AS j", code='beta')
       == {'d': 0, 't': 0, 'u': 1, 'j': 0})
+check("… et la nouvelle société n'est plus tenue pour supprimée : sa fiche s'ouvre, une adresse inconnue chez elle reste « introuvable »",
+      pf.get('/plateforme/societes/beta').status_code == 200
+      and post(pf, '/plateforme/societes/beta/utilisateurs/999/mot-de-passe', {'password': 'Depannage-Beta-33', 'confirmation': 'Depannage-Beta-33'}).status_code == 404)
 oublier()
 
 # ═══ 16. RESTAURATION D'UNE SAUVEGARDE D'AVANT LES ESPACES (une seule société) ═══

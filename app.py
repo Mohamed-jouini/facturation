@@ -920,6 +920,61 @@ def trop_volumineux(e):
     return redirect(m.group(2) if m and m.group(1).lower() == request.host.lower() else BASE_PATH + '/')
 
 
+# ─── FICHE INTROUVABLE ────────────────────────────────────────────────────────
+# Le cas courant : on supprime une fiche, puis on revient en arrière avec la flèche du navigateur. Les pages n'étant
+# jamais gardées par le navigateur (Cache-Control: no-store), il redemande alors au serveur la fiche supprimée.
+SUPPRESSIONS_RETENUES = 6
+# Liste où l'on propose de retourner, d'après le début de l'adresse introuvable (pour un document, le genre —
+# facture, devis, bon… — n'est plus connu : le menu, toujours affiché, mène à chaque liste)
+LISTES_PROCHES = {'clients': ('/clients', 'Clients'), 'fournisseurs': ('/fournisseurs', 'Fournisseurs'),
+                  'articles': ('/articles', 'Articles'), 'reglements': ('/echeancier', 'Échéancier'),
+                  'plateforme': ('/plateforme', 'Sociétés')}
+
+
+def noter_suppression(adresse, liste, nom):
+    """Retient, dans la session, qu'une fiche vient d'être supprimée : le début de ses adresses (« /documents/17 »),
+    la liste où elle figurait et son nom. Si l'utilisateur y revient, il est ramené à cette liste avec un mot
+    d'explication (voir introuvable). Seules les dernières suppressions sont retenues."""
+    retenues = [s for s in session.get('supprimes', []) if s[0] != adresse][-(SUPPRESSIONS_RETENUES - 1):]
+    session['supprimes'] = retenues + [[adresse, liste, nom[:70]]]
+
+
+def oublier_suppression(adresse):
+    """Une fiche existe de nouveau à cette adresse (le code d'une société supprimée peut resservir) : elle n'est
+    plus tenue pour supprimée. Les documents, tiers et articles, eux, ne reprennent jamais un ancien numéro."""
+    if any(s[0] == adresse for s in session.get('supprimes', [])):
+        session['supprimes'] = [s for s in session['supprimes'] if s[0] != adresse]
+
+
+@app.errorhandler(404)
+def introuvable(e):
+    """Adresse qui ne mène à rien.
+
+    - Fiche que l'utilisateur vient de supprimer — il y revient par la flèche « Précédent » du navigateur, ou depuis
+      un onglet resté ouvert : retour à la liste où elle figurait, avec un mot d'explication.
+    - Autre adresse, pour une personne connectée : une page du logiciel, en français, qui dit où aller (toujours
+      avec le code 404) — jamais la page brute du serveur, en anglais.
+    - Fichiers (logo, images du logiciel) et appels de données : la réponse ordinaire, sans page.
+    """
+    chemin = request.path
+    if chemin.startswith(('/api/', '/static/', '/logo/')):
+        return e
+    for adresse, liste, nom in reversed(session.get('supprimes', [])):
+        if chemin == adresse or chemin.startswith(adresse + '/'):
+            # Une simple visite (flèche « Précédent ») : un avertissement ; une action tentée sur la fiche : un refus,
+            # qui s'inscrit au journal (app.auditer)
+            if request.method in ('GET', 'HEAD'):
+                flash(f'{nom} : cette fiche a été supprimée. Vous voici de retour à la liste.', 'warning')
+            else:
+                flash(f'{nom} : cette fiche a déjà été supprimée.', 'error')
+            return go(liste)
+    if not (g.get('user') or g.get('pf_user')):
+        return e
+    console = bool(g.get('pf_user'))
+    proche = LISTES_PROCHES['plateforme'] if console else LISTES_PROCHES.get(chemin.strip('/').split('/')[0])
+    return render_template('introuvable.html', proche=proche, console=console), 404
+
+
 # ─── SÉCURITÉ : connexion, sessions, CSRF, rôles, journal ──────────────────────
 PUBLIC_ENDPOINTS = {'login', 'static', 'healthz', 'pf_login'}
 # Console de la plateforme : pages accessibles tant que le mot de passe provisoire n'est pas changé

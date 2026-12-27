@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import date
 
-from outils import MDP, MDP_INITIAL, ORIGINE, Banc, connexion, doc_id, message, post
+from outils import MDP, MDP_INITIAL, ORIGINE, Banc, connexion, doc_id, message, post, refusee
 
 b = Banc()
 A, check = b.A, b.check
@@ -23,11 +23,18 @@ check('api non connecté -> 401', c.get('/api/clients').status_code == 401)
 check('POST sans Origin -> 403', c.post('/login', data={'societe': 'test', 'username': 'admin', 'password': MDP_INITIAL}).status_code == 403)
 check('POST origine étrangère -> 403', c.post('/login', data={}, headers={'Origin': 'http://evil.example'}).status_code == 403)
 r = connexion(c, 'admin', 'faux')
-check('mauvais mot de passe refusé', r.status_code == 200 and 'incorrect' in r.text)
+check('mauvais mot de passe refusé : retour à la page de connexion, qui le dit', refusee(r) and 'incorrect' in message(c, r), (r.status_code, r.headers.get('Location')))
 r = post(c, '/login', {'username': 'admin', 'password': MDP_INITIAL})
-check('connexion sans code société refusée', r.status_code == 200 and 'incorrect' in r.text)
+check('connexion sans code société refusée', refusee(r) and 'incorrect' in message(c, r))
 r = connexion(c, 'admin', MDP_INITIAL, code='ailleurs')
-check('code société inconnu refusé, même message', r.status_code == 200 and 'Code société, identifiant ou mot de passe incorrect' in r.text)
+t = message(c, r)
+check('code société inconnu refusé, même message ; le code saisi est gardé dans le formulaire',
+      refusee(r) and r.headers['Location'] == '/login?societe=ailleurs' and 'Code société, identifiant ou mot de passe incorrect' in t
+      and 'name="societe" value="ailleurs"' in t, r.headers.get('Location'))
+r = connexion(c, 'admin', 'faux', next='/clients')
+check('connexion refusée : la page demandée au départ est gardée pour la connexion suivante',
+      r.status_code == 303 and r.headers.get('Location') == '/login?societe=test&next=%2Fclients'
+      and 'name="next" value="/clients"' in message(c, r), r.headers.get('Location'))
 r = connexion(c, 'admin', MDP_INITIAL, code='TEST', next='//evil.example')
 check('login OK (code en majuscules accepté) + next externe neutralisé', r.status_code == 302 and r.headers['Location'] == '/', r.headers.get('Location'))
 check('code société retenu pour la prochaine connexion', 'facturna_societe=test' in r.headers.get('Set-Cookie', ''))
@@ -355,7 +362,7 @@ post(c, '/compte/mot-de-passe', {'actuel': MDP, 'nouveau': 'Nouveau-123456', 'co
 post(c, '/logout')
 check('déconnecté', c.get('/').status_code == 302)
 check('après déconnexion : page de connexion affichée, code société proposé', c.get('/login').status_code == 200 and 'value="test"' in c.get('/login').text)
-check('ancien mot de passe refusé', connexion(c, 'admin', MDP).status_code == 200)
+check('ancien mot de passe refusé', refusee(connexion(c, 'admin', MDP)))
 check('nouveau mot de passe accepté', connexion(c, 'admin', 'Nouveau-123456').status_code == 302)
 
 # ── Français uniquement : aucun écran ne contient de texte arabe ──

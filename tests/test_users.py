@@ -38,7 +38,7 @@ def client(user, pwd):
 def post(c, url, data=None):
     return c.post(url, data=data or {}, headers=H, follow_redirects=False)
 def flash_de(c, r):
-    return c.get(r.headers['Location']).text if r.status_code == 302 else r.text
+    return c.get(r.headers['Location']).text if r.status_code in (302, 303) else r.text
 
 with A.connect() as _c:
     registre = _c.execute("SELECT code, actif FROM public.espaces").fetchall()
@@ -91,7 +91,7 @@ check('utilisateur : aucune élévation de droits', one("SELECT COUNT(*) n FROM 
 check('mot de passe admin intact', client('admin', 'Admin-Test-1234')[1].status_code == 302)
 check('page Mon compte', usr.get('/compte').status_code == 200)
 post(usr, '/compte/mot-de-passe', {'actuel': 'Motdepasse-1', 'nouveau': 'Nouveau-Code-77', 'confirmation': 'Nouveau-Code-77'})
-check('utilisateur : change son mot de passe', client('sami', 'Nouveau-Code-77')[1].status_code == 302 and client('sami', 'Motdepasse-1')[1].status_code == 200)
+check('utilisateur : change son mot de passe', client('sami', 'Nouveau-Code-77')[1].status_code == 302 and client('sami', 'Motdepasse-1')[1].status_code == 303)
 
 # ── Lecture seule ──
 lec, r = client('lina', 'Motdepasse-1'); check('connexion lecture seule', r.status_code == 302)
@@ -118,7 +118,7 @@ r = post(lec, '/clients/new', {'raison_sociale': 'Client de Lina'})
 check('changement de rôle immédiat (session en cours)', one("SELECT COUNT(*) n FROM tiers")['n'] == 2)
 post(adm, f"/utilisateurs/{uid['sami']}/edit", {'nom': 'Sami', 'role': 'utilisateur', 'actif': '0'})
 r = usr.get('/'); check('désactivation : session coupée', r.status_code == 302 and '/login' in r.headers['Location'])
-check('désactivation : connexion refusée', client('sami', 'Nouveau-Code-77')[1].status_code == 200)
+check('désactivation : connexion refusée', client('sami', 'Nouveau-Code-77')[1].status_code == 303)
 check('api coupée aussi', usr.get('/api/clients').status_code == 401)
 post(adm, f"/utilisateurs/{uid['sami']}/edit", {'nom': 'Sami', 'role': 'utilisateur', 'actif': '1'})
 post(adm, f"/utilisateurs/{uid['sami']}/mot-de-passe", {'password': 'Reinit-Code-99', 'confirmation': 'Reinit-Code-99'})

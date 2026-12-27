@@ -14,7 +14,7 @@ import shutil
 import struct
 import time
 from datetime import date, datetime, timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 if __name__ == '__main__':      # « python app.py » : recharger sous le nom « app » pour y rattacher les vues
     import sys
@@ -1188,6 +1188,43 @@ def suite_sure(valeur):
     return valeur if valeur.startswith('/') and not valeur.startswith('//') and '\\' not in valeur else '/'
 
 
+# ─── FORMULAIRE REFUSÉ : jamais de page en réponse directe à son envoi ─────────
+# Une page affichée en réponse à l'envoi d'un formulaire reste dans l'historique du navigateur comme « résultat d'un
+# envoi ». Y revenir plus tard par la flèche « Précédent » (après une connexion réussie, par exemple) fait apparaître
+# la page du navigateur « Renvoyer le formulaire ? » au lieu du logiciel. Un formulaire refusé répond donc par un
+# renvoi (303) vers sa page, qui affiche le message ; l'historique ne contient ainsi que des pages ordinaires.
+# Caractères d'un formulaire refusé gardés au plus : la session voyage dans un cookie, limité à 4 000 octets environ,
+# qui porte aussi les messages en attente et les dernières suppressions (un texte qui ne se resserre pas y grossit d'un tiers)
+SAISIE_GARDEE = 1500
+
+
+def refus_connexion(message, adresse, **parametres):
+    """Connexion refusée : le message sera affiché par la page de connexion, que le navigateur redemande."""
+    flash(message, 'error')
+    requete = urlencode({nom: valeur for nom, valeur in parametres.items() if valeur})
+    return redirect(BASE_PATH + adresse + ('?' + requete if requete else ''), code=303)
+
+
+def refus_saisie(message):
+    """Formulaire de saisie refusé : le message et les valeurs saisies sont gardés, puis le navigateur redemande le
+    formulaire ; saisie_gardee() les lui rend, une seule fois. Un champ trop long pour la session est laissé."""
+    flash(message, 'error')
+    champs, reste = {}, SAISIE_GARDEE
+    for nom in request.form:
+        valeur = request.form.get(nom, '')
+        if len(nom) + len(valeur) <= reste:
+            champs[nom] = valeur
+            reste -= len(nom) + len(valeur)
+    session['saisie'] = [request.path, champs]
+    return redirect(BASE_PATH + request.path, code=303)
+
+
+def saisie_gardee():
+    """Valeurs du formulaire refusé juste avant, si c'est bien celui de cette page ; None sinon."""
+    chemin, champs = session.pop('saisie', None) or (None, None)
+    return champs if chemin == request.path else None
+
+
 def session_societe_valide():
     """La session en cours est-elle celle d'un utilisateur de société encore valable ?"""
     if not session.get('uid') or not session.get('esp'):
@@ -1243,21 +1280,22 @@ def login():
         pwd = request.form.get('password', '')[:200]
         esp = ouvrir_espace(code)                 # None : code inconnu ou mal formé
         marque = code if RE_CODE.fullmatch(code) else '?'
+        # Refus : retour à la page de connexion (jamais une page en réponse à l'envoi, voir refus_connexion), avec
+        # le code société saisi et la page demandée au départ
+        retour = {'societe': code, 'next': nxt if nxt != '/' else ''}
         if connexion_bloquee(marque, username, ip):
             if esp:
                 journal('Connexion bloquée', 'trop de tentatives', username=username)
             else:
                 journal_pf('Connexion bloquée', 'trop de tentatives', username=username, espace=code)
-            flash(f'Trop de tentatives. Réessayez dans {FENETRE_MIN} minutes.', 'error')
-            return render_template('login.html', next=nxt, code=code), 429
+            return refus_connexion(f'Trop de tentatives. Réessayez dans {FENETRE_MIN} minutes.', '/login', **retour)
         user = (one("SELECT * FROM users WHERE lower(username)=lower(%s) AND actif", (username,))
                 if esp else None)
         # Même vérification, donc même temps de réponse, que le code ou le compte existe ou non
         ok = check_password_hash(user['password_hash'] if user else _HASH_LEURRE, pwd)
         if user and ok and not esp['actif']:
             journal('Connexion refusée', 'espace suspendu', username=user['username'], user_id=user['id'])
-            flash('Cet espace est suspendu. Contactez votre prestataire.', 'error')
-            return render_template('login.html', next=nxt, code=code), 403
+            return refus_connexion('Cet espace est suspendu. Contactez votre prestataire.', '/login', **retour)
         if user and ok:
             session.clear()                       # nouvelle session : pas de fixation de session
             session.permanent = True
@@ -1274,7 +1312,7 @@ def login():
         else:
             journal_pf('Connexion échouée', 'code société inconnu', username=username, espace=code)
         # Un seul message : il ne dit pas si c'est le code, l'identifiant ou le mot de passe
-        flash('Code société, identifiant ou mot de passe incorrect.', 'error')
+        return refus_connexion('Code société, identifiant ou mot de passe incorrect.', '/login', **retour)
     return render_template('login.html', next=nxt, code=code)
 
 

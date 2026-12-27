@@ -12,7 +12,8 @@ import courriel
 import fichiers
 from app import (APP_NAME, BASE_PATH, DOC_TYPES, NUM_FORMATS, RE_LOGO, TIERS_TYPES, adresse_logo, app, dossier_logos,
                  exercice_courant, get_societe, get_tva_options, go, journal, logo_courriel, logo_pret,
-                 noter_suppression, one, preparer_fichier_logo, q, rows, taille_png, to_date, to_num)
+                 noter_suppression, one, preparer_fichier_logo, q, refus_saisie, rows, saisie_gardee, taille_png,
+                 to_date, to_num)
 from vues_documents import DOC_SELECT, synthese
 
 COULEURS_ANNEAU = ['#3A4030', '#B8935A', '#D6BE94', '#8A8F74', '#E6DCC6']
@@ -318,6 +319,21 @@ def _tiers_erreur(vals):
     return None
 
 
+CHAMPS_TIERS = ('raison_sociale', 'matricule_fiscal', 'adresse', 'tel', 'email', 'notes', 'rs_taux', 'sans_relance')
+
+
+def _tiers_formulaire(kind, tt, client):
+    """Formulaire d'un client ou d'un fournisseur. Ses valeurs : celles de la fiche (vides pour une création), ou
+    celles d'une saisie refusée juste avant, rendues telles qu'elles ont été tapées (app.refus_saisie)."""
+    v = dict(zip(CHAMPS_TIERS, ('', '', '', '', '', '', 0, False)))
+    if client:
+        v.update({champ: client[champ] for champ in CHAMPS_TIERS})
+    saisie = saisie_gardee()
+    if saisie:
+        v.update(zip(CHAMPS_TIERS, _tiers_valeurs(saisie)))
+    return render_template('client_form.html', client=client, v=v, kind=kind, tt=tt)
+
+
 @app.route('/<any(clients,fournisseurs):kind>/new', methods=['GET', 'POST'])
 def tiers_new(kind):
     tt = TIERS_TYPES[kind]
@@ -325,14 +341,13 @@ def tiers_new(kind):
         vals = _tiers_valeurs(request.form)
         erreur = _tiers_erreur(vals)
         if erreur:
-            flash(erreur, 'error')
-        else:
-            q("""INSERT INTO tiers (type, raison_sociale, matricule_fiscal, adresse, tel, email, notes,
-                                    rs_taux, sans_relance)
-                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (tt['type'],) + vals)
-            flash(f"{tt['label']} « {vals[0]} » ajouté.", 'success')
-            return go(f'/{kind}')
-    return render_template('client_form.html', client=None, kind=kind, tt=tt)
+            return refus_saisie(erreur)
+        q("""INSERT INTO tiers (type, raison_sociale, matricule_fiscal, adresse, tel, email, notes,
+                                rs_taux, sans_relance)
+             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (tt['type'],) + vals)
+        flash(f"{tt['label']} « {vals[0]} » ajouté.", 'success')
+        return go(f'/{kind}')
+    return _tiers_formulaire(kind, tt, None)
 
 
 @app.route('/<any(clients,fournisseurs):kind>/<int:cid>/edit', methods=['GET', 'POST'])
@@ -345,14 +360,13 @@ def tiers_edit(kind, cid):
         vals = _tiers_valeurs(request.form)
         erreur = _tiers_erreur(vals)
         if erreur:
-            flash(erreur, 'error')
-        else:
-            q("""UPDATE tiers SET raison_sociale=%s, matricule_fiscal=%s, adresse=%s, tel=%s,
-                     email=%s, notes=%s, rs_taux=%s, sans_relance=%s, updated_at=now()
-                 WHERE id=%s""", vals + (cid,))
-            flash(f"{tt['label']} « {vals[0]} » mis à jour.", 'success')
-            return go(f'/{kind}')
-    return render_template('client_form.html', client=client, kind=kind, tt=tt)
+            return refus_saisie(erreur)
+        q("""UPDATE tiers SET raison_sociale=%s, matricule_fiscal=%s, adresse=%s, tel=%s,
+                 email=%s, notes=%s, rs_taux=%s, sans_relance=%s, updated_at=now()
+             WHERE id=%s""", vals + (cid,))
+        flash(f"{tt['label']} « {vals[0]} » mis à jour.", 'success')
+        return go(f'/{kind}')
+    return _tiers_formulaire(kind, tt, client)
 
 
 @app.route('/<any(clients,fournisseurs):kind>/<int:cid>/delete', methods=['POST'])
@@ -396,8 +410,21 @@ def articles():
                            articles=rows(sql + " ORDER BY actif DESC, designation, id", params))
 
 
+CHAMPS_ARTICLE = ('reference', 'designation', 'prix_vente', 'prix_achat', 'tva', 'unite', 'actif')
+
+
 def _article_form(article):
-    return render_template('article_form.html', article=article, TVA_OPTIONS=get_tva_options())
+    """Formulaire d'un article. Ses valeurs : celles de la fiche (vides pour une création), ou celles d'une saisie
+    refusée juste avant, rendues telles qu'elles ont été tapées (app.refus_saisie)."""
+    taux = get_tva_options()
+    # Nouvel article : 19 % proposé s'il fait partie des taux de la société, sinon le premier de ses taux
+    v = dict(zip(CHAMPS_ARTICLE, ('', '', 0.0, 0.0, 19 if 19 in taux or not taux else taux[0], '', True)))
+    if article:
+        v.update({champ: article[champ] for champ in CHAMPS_ARTICLE})
+    saisie = saisie_gardee()
+    if saisie:
+        v.update(zip(CHAMPS_ARTICLE, _article_valeurs(saisie)))
+    return render_template('article_form.html', article=article, v=v, TVA_OPTIONS=taux)
 
 
 @app.route('/articles/new', methods=['GET', 'POST'])
@@ -405,12 +432,11 @@ def article_new():
     if request.method == 'POST':
         vals = _article_valeurs(request.form)
         if not vals[1]:
-            flash('La désignation est obligatoire.', 'error')
-        else:
-            q("""INSERT INTO articles (reference, designation, prix_vente, prix_achat, tva, unite, actif)
-                 VALUES (%s,%s,%s,%s,%s,%s,%s)""", vals)
-            flash(f'Article « {vals[1][:80]} » ajouté au catalogue.', 'success')
-            return go('/articles')
+            return refus_saisie('La désignation est obligatoire.')
+        q("""INSERT INTO articles (reference, designation, prix_vente, prix_achat, tva, unite, actif)
+             VALUES (%s,%s,%s,%s,%s,%s,%s)""", vals)
+        flash(f'Article « {vals[1][:80]} » ajouté au catalogue.', 'success')
+        return go('/articles')
     return _article_form(None)
 
 
@@ -422,12 +448,11 @@ def article_edit(aid):
     if request.method == 'POST':
         vals = _article_valeurs(request.form)
         if not vals[1]:
-            flash('La désignation est obligatoire.', 'error')
-        else:
-            q("""UPDATE articles SET reference=%s, designation=%s, prix_vente=%s, prix_achat=%s,
-                     tva=%s, unite=%s, actif=%s, updated_at=now() WHERE id=%s""", vals + (aid,))
-            flash(f'Article « {vals[1][:80]} » mis à jour.', 'success')
-            return go('/articles')
+            return refus_saisie('La désignation est obligatoire.')
+        q("""UPDATE articles SET reference=%s, designation=%s, prix_vente=%s, prix_achat=%s,
+                 tva=%s, unite=%s, actif=%s, updated_at=now() WHERE id=%s""", vals + (aid,))
+        flash(f'Article « {vals[1][:80]} » mis à jour.', 'success')
+        return go('/articles')
     return _article_form(article)
 
 

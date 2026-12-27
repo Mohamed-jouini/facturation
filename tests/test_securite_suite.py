@@ -84,16 +84,21 @@ mk2('karim', 'Karim-Inconnu-12'.replace('Karim', 'Compte'))
 ano = A.app.test_client()
 essai = lambda u, pw, soc=SOC: ano.post('/login', data={'societe': soc, 'username': u, 'password': pw}, headers=H)
 codes = [essai('karim', 'mauvais-%d' % i).status_code for i in range(5)]
-check('5 échecs : encore des réponses normales', codes == [200] * 5, codes)
+check('5 échecs : encore des refus ordinaires (retour à la page de connexion)', codes == [303] * 5, codes)
 r = essai('karim', 'Compte-Inconnu-12')
-check('6e essai bloqué même avec le bon mot de passe', r.status_code == 429 and 'Trop de tentatives' in r.text)
+check('6e essai bloqué même avec le bon mot de passe', r.status_code == 303 and 'Trop de tentatives' in ano.get(r.headers['Location']).text)
 check('blocage partagé (base de données, pas la mémoire)', one("SELECT COUNT(*) n FROM journal WHERE action='Connexion bloquée'")['n'] == 1)
 check('autre compte non bloqué', client('admin', 'Admin-Test-1234')[1].status_code == 302)
 # Balayage réparti sur plusieurs codes société (dont des codes inexistants) : le décompte par adresse est commun
-codes = [essai('fantome%d' % i, 'x', soc=(SOC, 'inconnue', 'autre%d' % i)[i % 3]).status_code for i in range(20)]
-check("balayage d'identifiants et de codes société : adresse bloquée", codes[-1] == 429 and client('admin', 'Admin-Test-1234')[1].status_code == 429, codes[-3:])
+reponses = [essai('fantome%d' % i, 'x', soc=(SOC, 'inconnue', 'autre%d' % i)[i % 3]) for i in range(20)]
+bloque, r = client('admin', 'Admin-Test-1234')
+check("balayage d'identifiants et de codes société : adresse bloquée, même pour le bon mot de passe d'un autre compte",
+      'Trop de tentatives' in ano.get(reponses[-1].headers['Location']).text and r.status_code == 303
+      and 'Trop de tentatives' in bloque.get(r.headers['Location']).text, [x.status_code for x in reponses[-3:]])
+console = A.app.test_client()
+r = console.post('/plateforme/login', data={'username': 'admin', 'password': 'Admin-Test-1234'}, headers=H)
 check('console de la plateforme bloquée aussi pour cette adresse',
-      A.app.test_client().post('/plateforme/login', data={'username': 'admin', 'password': 'Admin-Test-1234'}, headers=H).status_code == 429)
+      r.status_code == 303 and r.headers['Location'] == '/plateforme/login' and 'Trop de tentatives' in console.get('/plateforme/login').text)
 check('codes société inconnus notés dans le journal de la plateforme, pas dans celui de la société',
       one("SELECT COUNT(*) n FROM public.plateforme_journal WHERE action='Connexion échouée' AND espace='inconnue'")['n'] >= 1
       and one("SELECT COUNT(*) n FROM journal WHERE username LIKE 'fantome%%' AND action='Connexion échouée'")['n'] <= 7)

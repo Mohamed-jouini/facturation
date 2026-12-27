@@ -22,7 +22,7 @@ from openpyxl import load_workbook
 from pgserver._commands import POSTGRES_BIN_PATH
 from psycopg.conninfo import make_conninfo
 
-from outils import MDP_PF, MDP_PF_INITIAL, RACINE, Banc, connexion, doc_id, message, post
+from outils import MDP_PF, MDP_PF_INITIAL, RACINE, Banc, connexion, doc_id, message, post, refusee
 
 b = Banc(societe=False)
 A, check = b.A, b.check
@@ -73,7 +73,8 @@ check('page de connexion : deux espaces, « Sociétés » et « Administrateur �
       and 'class="onglet actif" href="/plateforme/login" aria-current="page"' in t
       and 'action="/login"' in t2 and 'name="societe"' in t2 and 'action="/plateforme/login"' not in t2)
 r = post(ano, '/plateforme/login', {'username': 'admin', 'password': 'faux-mot-de-passe'})
-check('console : mauvais mot de passe refusé', r.status_code == 200 and 'incorrect' in r.text)
+check('console : mauvais mot de passe refusé — retour à la page de connexion, qui le dit',
+      refusee(r) and r.headers['Location'] == '/plateforme/login' and 'incorrect' in message(ano, r))
 check('console : POST sans origine refusé', ano.post('/plateforme/login', data={'username': 'admin', 'password': MDP_PF_INITIAL}).status_code == 403)
 pf = A.app.test_client()
 r = post(pf, '/plateforme/login', {'username': 'admin', 'password': MDP_PF_INITIAL})
@@ -123,13 +124,13 @@ check('console sur téléphone : barre du haut et menu coulissant, sans raccourc
 
 # ═══ 3. CONNEXION : UN CODE SOCIÉTÉ, UN ESPACE ═══
 a, bt = A.app.test_client(), A.app.test_client()
-check("le compte de la plateforme n'ouvre aucun espace société", connexion(A.app.test_client(), 'admin', MDP_PF, code='alpha').status_code == 200)
-check("un compte de société n'ouvre pas la console", post(A.app.test_client(), '/plateforme/login', {'username': 'admin', 'password': MDP_A}).status_code == 200)
+check("le compte de la plateforme n'ouvre aucun espace société", refusee(connexion(A.app.test_client(), 'admin', MDP_PF, code='alpha')))
+check("un compte de société n'ouvre pas la console", refusee(post(A.app.test_client(), '/plateforme/login', {'username': 'admin', 'password': MDP_A})))
 r = connexion(a, 'admin', MDP_A, code='alpha')
 check('alpha : connexion, mot de passe provisoire à changer', r.status_code == 302 and a.get('/').headers.get('Location') == '/compte')
 post(a, '/compte/mot-de-passe', {'actuel': MDP_A, 'nouveau': 'Alpha-Definitif-11', 'confirmation': 'Alpha-Definitif-11'})
 check("identifiants d'alpha refusés avec le code de beta",
-      connexion(bt, 'admin', 'Alpha-Definitif-11', code='beta').status_code == 200 and connexion(bt, 'admin', MDP_A, code='beta').status_code == 200)
+      refusee(connexion(bt, 'admin', 'Alpha-Definitif-11', code='beta')) and refusee(connexion(bt, 'admin', MDP_A, code='beta')))
 r = connexion(bt, 'admin', MDP_B, code='beta')
 post(bt, '/compte/mot-de-passe', {'actuel': MDP_B, 'nouveau': 'Beta-Definitif-22', 'confirmation': 'Beta-Definitif-22'})
 check('beta : connexion', r.status_code == 302 and bt.get('/').status_code == 200)
@@ -242,7 +243,7 @@ check('journaux séparés : celui de beta ne contient aucune action faite chez a
 # ═══ 5. UTILISATEURS : CHAQUE SOCIÉTÉ GÈRE LES SIENS ═══
 post(a, '/utilisateurs/new', {'username': 'sami', 'nom': 'Sami Alpha', 'role': 'utilisateur', 'password': 'Compta-Provisoire-1', 'confirmation': 'Compta-Provisoire-1'})
 check("l'utilisateur créé par alpha est inconnu de beta",
-      'Sami Alpha' not in bt.get('/utilisateurs').text and connexion(A.app.test_client(), 'sami', 'Compta-Provisoire-1', code='beta').status_code == 200
+      'Sami Alpha' not in bt.get('/utilisateurs').text and refusee(connexion(A.app.test_client(), 'sami', 'Compta-Provisoire-1', code='beta'))
       and b.one("SELECT COUNT(*) n FROM users", code='beta')['n'] == 1)
 sa = A.app.test_client()
 check('… et se connecte chez alpha', connexion(sa, 'sami', 'Compta-Provisoire-1', code='alpha').status_code == 302)
@@ -257,8 +258,8 @@ check("l'administrateur de beta ne peut rien sur un compte d'alpha",
 post(bt, '/utilisateurs/new', {'username': 'sami', 'nom': 'Sami Beta', 'role': 'lecture', 'password': 'Autre-Compta-3456', 'confirmation': 'Autre-Compta-3456'})
 check('même identifiant dans deux sociétés : deux comptes distincts',
       b.one("SELECT nom, role FROM users WHERE username='sami'", code='beta') == {'nom': 'Sami Beta', 'role': 'lecture'}
-      and connexion(A.app.test_client(), 'sami', 'Autre-Compta-3456', code='alpha').status_code == 200
-      and connexion(A.app.test_client(), 'sami', 'Compta-Definitif-12', code='beta').status_code == 200
+      and refusee(connexion(A.app.test_client(), 'sami', 'Autre-Compta-3456', code='alpha'))
+      and refusee(connexion(A.app.test_client(), 'sami', 'Compta-Definitif-12', code='beta'))
       and connexion(A.app.test_client(), 'sami', 'Autre-Compta-3456', code='beta').status_code == 302)
 oublier()
 
@@ -418,9 +419,11 @@ check('suspension : session coupée aussitôt, avec explication',
       r.status_code == 302 and '/login' in r.headers['Location'] and 'suspendu' in a.get('/login').text)
 check("suspension : l'API et les autres comptes de la société sont coupés aussi", sa.get('/api/clients').status_code == 401 and sa.get('/').status_code == 302)
 r = connexion(a, 'admin', 'Alpha-Definitif-11', code='alpha')
-check('suspension : connexion refusée et expliquée à qui a les bons identifiants', r.status_code == 403 and 'suspendu' in r.text and a.get('/').status_code == 302)
-r = connexion(A.app.test_client(), 'admin', 'mauvais-mot-de-passe', code='alpha')
-check('suspension : aucun indice sans les bons identifiants', r.status_code == 200 and 'suspendu' not in r.text and 'incorrect' in r.text)
+check('suspension : connexion refusée et expliquée à qui a les bons identifiants', refusee(r) and 'suspendu' in message(a, r) and a.get('/').status_code == 302)
+inconnu = A.app.test_client()
+r = connexion(inconnu, 'admin', 'mauvais-mot-de-passe', code='alpha')
+t = message(inconnu, r)
+check('suspension : aucun indice sans les bons identifiants', refusee(r) and 'suspendu' not in t and 'incorrect' in t)
 check('suspension : beta continue de travailler', bt.get('/documents?type=facture').status_code == 200 and facture(bt, libelle='Pendant la suspension').status_code == 302)
 check('suspension : relances automatiques arrêtées pour cette société', relances.societes_actives() == ['beta'])
 check('suspension : données conservées intactes', b.one("SELECT COUNT(*) n FROM documents", code='alpha')['n'] == 12)
@@ -470,7 +473,7 @@ r = post(pf, '/plateforme/societes/beta/admin', {'username': 'secours', 'nom': '
 se = A.app.test_client()
 check('console : administrateur de secours créé chez beta, et seulement chez beta',
       'créé' in message(pf, r) and b.one("SELECT role, doit_changer FROM users WHERE username='secours'", code='beta') == {'role': 'admin', 'doit_changer': True}
-      and connexion(A.app.test_client(), 'secours', 'Urgence-Beta-55', code='alpha').status_code == 200
+      and refusee(connexion(A.app.test_client(), 'secours', 'Urgence-Beta-55', code='alpha'))
       and connexion(se, 'secours', 'Urgence-Beta-55', code='beta').status_code == 302
       and b.one("SELECT COUNT(*) n FROM users WHERE username='secours'", code='alpha')['n'] == 0)
 r = post(pf, '/plateforme/societes/beta/edit', {'nom': 'Beta & Fils SARL', 'note': 'Contact : Bilel'})
@@ -515,7 +518,7 @@ post(sp, '/plateforme/compte/mot-de-passe', {'actuel': 'Assist-Def-77', 'nouveau
 check("opérateur : changer son mot de passe déconnecte ses autres sessions", sp.get('/plateforme').status_code == 200 and sp2.get('/plateforme').status_code == 302)
 post(pf, f"/plateforme/operateurs/{ids['support']}/edit", {'nom': 'Support', 'actif': '0'})
 check('opérateur désactivé : session coupée, connexion refusée',
-      sp.get('/plateforme').status_code == 302 and post(A.app.test_client(), '/plateforme/login', {'username': 'support', 'password': 'Assist-Ter-88'}).status_code == 200)
+      sp.get('/plateforme').status_code == 302 and refusee(post(A.app.test_client(), '/plateforme/login', {'username': 'support', 'password': 'Assist-Ter-88'})))
 post(pf, f"/plateforme/operateurs/{ids['support']}/delete")
 check('opérateur supprimé', b.one("SELECT COUNT(*) n FROM public.plateforme_users", code=None)['n'] == 1)
 vieux = A.app.test_client()
@@ -557,8 +560,9 @@ check('mise à niveau appliquée à la société en retard', b.one("SELECT valeu
 # Société inscrite au registre mais sans données (restauration partielle, par exemple)
 b.sql("INSERT INTO public.espaces (code, nom) VALUES ('orpheline', 'Sans données')", code=None)
 A.init_db()
-r = connexion(A.app.test_client(), 'admin', 'Nimporte-Quoi-1', code='orpheline')
-check('société sans données : le démarrage et la connexion ne plantent pas', r.status_code == 200 and 'incorrect' in r.text)
+inconnu = A.app.test_client()
+r = connexion(inconnu, 'admin', 'Nimporte-Quoi-1', code='orpheline')
+check('société sans données : le démarrage et la connexion ne plantent pas', refusee(r) and 'incorrect' in message(inconnu, r))
 t = pf.get('/plateforme').text
 check('société sans données : signalée dans la console', 'données absentes' in t and pf.get('/plateforme/societes/orpheline').status_code == 200)
 d = dict(relances.passe()) if pdf.disponible() else {'orpheline': {'message': 'données absentes'}}
@@ -634,9 +638,10 @@ r = post(pf, '/plateforme/societes/beta/delete', {'confirmation': ' BETA '})
 check('suppression confirmée', r.headers.get('Location') == '/plateforme' and 'supprimée définitivement' in message(pf, r))
 check('… registre, données et logos de beta retirés', registre() == ['alpha'] and schemas() == ['soc_alpha'] and os.listdir(dossier) == ['alpha'])
 check("… alpha n'est pas touchée", etat()['alpha'] == alpha_avant and c3.get('/logo/logo.png').status_code == 200)
-r = connexion(A.app.test_client(), 'admin', 'Beta-Definitif-22', code='beta')
+inconnu = A.app.test_client()
+r = connexion(inconnu, 'admin', 'Beta-Definitif-22', code='beta')
 check('… les anciens comptes de beta ne se connectent plus (message habituel) et ses sessions sont coupées',
-      r.status_code == 200 and 'incorrect' in r.text and bt.get('/').status_code == 302 and bt.get('/api/clients').status_code == 401)
+      refusee(r) and 'incorrect' in message(inconnu, r) and bt.get('/').status_code == 302 and bt.get('/api/clients').status_code == 401)
 check('… suppression inscrite au journal de la plateforme', b.one("SELECT COUNT(*) n FROM public.plateforme_journal WHERE espace='beta' AND detail LIKE '%%supprimée définitivement%%'", code=None)['n'] == 1)
 r = pf.get('/plateforme/societes/beta')
 check("société supprimée revisitée (flèche « Précédent » du navigateur) : retour à la liste des sociétés, avec un mot d'explication",
@@ -680,6 +685,6 @@ check('… ses comptes, ses clients et ses factures sont retrouvés',
       r.status_code == 302 and 'FA-2025-0007' in g.get('/documents?type=facture&exercice=2025').text and 'Client historique' in g.get('/clients').text
       and b.doc(1, code='principal')['total_net'] == 119.0)
 r = post(A.app.test_client(), '/plateforme/login', {'username': 'admin', 'password': MDP_PF_INITIAL})
-check('… le compte de la plateforme est recréé à partir de la configuration', r.status_code == 302 and connexion(A.app.test_client(), 'admin', 'Alpha-Troisieme-44', code='alpha').status_code == 200)
+check('… le compte de la plateforme est recréé à partir de la configuration', r.status_code == 302 and refusee(connexion(A.app.test_client(), 'admin', 'Alpha-Troisieme-44', code='alpha')))
 
 b.fin()

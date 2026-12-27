@@ -327,7 +327,7 @@ post(c, '/articles/new', {'designation': 'Switch 24 ports', 'reference': 'SW24',
 post(c, '/articles/new', {'designation': 'Formation (la journée)', 'prix_vente': '250', 'prix_achat': '0', 'tva': '7', 'actif': 'on'})
 post(c, '/articles/new', {'designation': 'Ancien modèle', 'prix_vente': '99', 'tva': '19'})
 r = post(c, '/articles/new', {'designation': '  ', 'prix_vente': '10'})
-check('article sans désignation refusé', 'désignation est obligatoire' in r.text and b.one("SELECT COUNT(*) n FROM articles")['n'] == 3)
+check('article sans désignation refusé', 'désignation est obligatoire' in message(c, r) and b.one("SELECT COUNT(*) n FROM articles")['n'] == 3)
 sw = b.one("SELECT * FROM articles WHERE reference='SW24'")
 check('article enregistré (virgule décimale acceptée)', (sw['prix_vente'], sw['prix_achat'], sw['tva'], sw['actif']) == (620.0, 480.5, 19.0, True), sw)
 t = c.get('/articles').text
@@ -374,6 +374,57 @@ check('mémoire des suppressions : six fiches au plus, les plus récentes',
       and c.get(f'/articles/{passagers[1]}/edit').headers.get('Location') == '/articles'
       and c.get(f'/articles/{vieux}/edit').status_code == 404, retenues)
 check('catalogue inchangé par ces essais', b.one("SELECT COUNT(*) n FROM articles")['n'] == 2)
+# Formulaire refusé : jamais une page en réponse à son envoi (la flèche « Précédent » y ramènerait plus tard, et le
+# navigateur demanderait « Renvoyer le formulaire ? »). Retour au formulaire, message affiché, saisie rendue une fois.
+r = post(c, '/clients/new', {'raison_sociale': 'Client « à corriger »', 'email': 'pas-une-adresse', 'tel': '71 000 111',
+                             'notes': 'Note gardée', 'rs_taux': '1.5', 'sans_relance': 'on'})
+t = c.get(r.headers.get('Location', '/')).text
+check('fiche client refusée (e-mail invalide) : retour au formulaire, message affiché, saisie rendue telle quelle',
+      r.status_code == 303 and r.headers['Location'] == '/clients/new' and 'Adresse e-mail invalide' in t
+      and 'name="raison_sociale" value="Client « à corriger »"' in t and 'name="email" value="pas-une-adresse"' in t
+      and 'name="tel" value="71 000 111"' in t and '>Note gardée</textarea>' in t and 'name="rs_taux" value="1.5"' in t
+      and 'name="sans_relance" checked' in t and '<h2>Nouveau client</h2>' in t
+      and b.one("SELECT COUNT(*) n FROM tiers WHERE raison_sociale LIKE %s", ('Client « à corriger%',))['n'] == 0,
+      (r.status_code, r.headers.get('Location'), re.findall(r'<div class="flash[^>]*>[^<]*', t)))
+t = c.get('/clients/new').text
+check("… la saisie gardée ne sert qu'une fois : le formulaire suivant est vide",
+      'name="raison_sociale" value=""' in t and 'pas-une-adresse' not in t and 'name="sans_relance" checked' not in t)
+r = post(c, f'/clients/{ALPHA}/edit', {'raison_sociale': 'Alpha renommé', 'email': 'encore@faux@adresse'})
+t, t2 = c.get(r.headers.get('Location', '/')).text, c.get(f'/clients/{ALPHA}/edit').text
+check('fiche client modifiée puis refusée : la saisie est rendue à la place des valeurs enregistrées, qui ne changent pas',
+      r.status_code == 303 and r.headers['Location'] == f'/clients/{ALPHA}/edit' and 'name="raison_sociale" value="Alpha renommé"' in t
+      and '<h2>Modifier le client</h2>' in t and 'Alpha renommé' not in t2
+      and b.one("SELECT COUNT(*) n FROM tiers WHERE raison_sociale = 'Alpha renommé'")['n'] == 0, r.headers.get('Location'))
+r = post(c, '/clients/new', {'raison_sociale': '', 'adresse': 'Adresse gardée', 'notes': 'n' * 5000})
+t = c.get(r.headers.get('Location', '/')).text
+check('fiche refusée avec un champ très long : il est laissé (la session reste légère), les autres sont rendus',
+      r.status_code == 303 and 'La raison sociale est obligatoire.' in t and '>Adresse gardée</textarea>' in t and 'n' * 50 not in t)
+import base64  # noqa: E402
+bruit = base64.b64encode(os.urandom(1050)).decode()          # 1 400 caractères qui ne se resserrent pas
+r = post(c, '/clients/new', {'raison_sociale': '', 'notes': bruit})
+temoin = c.get_cookie('facturna_session')
+t = c.get('/clients/new').text
+check('fiche refusée pleine de texte qui ne se resserre pas : gardée et rendue, la session tient toujours dans son cookie (moins de 4 000 octets)',
+      r.status_code == 303 and temoin is not None and len(temoin.value) < 4000 and bruit in t
+      and c.get('/').status_code == 200, len(temoin.value) if temoin else None)
+r = post(c, '/articles/new', {'designation': ' ', 'reference': 'REF-9', 'prix_vente': '12.5', 'prix_achat': '7', 'tva': '7', 'unite': 'heure'})
+t = c.get(r.headers.get('Location', '/')).text
+check('article refusé (désignation vide) : retour au formulaire, message affiché, saisie rendue (référence, prix, TVA, unité, case décochée)',
+      r.status_code == 303 and r.headers['Location'] == '/articles/new' and 'La désignation est obligatoire.' in t
+      and 'name="reference" value="REF-9"' in t and 'name="prix_vente" value="12.500"' in t and 'name="prix_achat" value="7.000"' in t
+      and re.search(r'<option value="7(\.0)?" selected>', t) is not None and 'name="unite" value="heure"' in t
+      and 'name="actif" checked' not in t and '<h2>Nouvel article ou service</h2>' in t
+      and b.one("SELECT COUNT(*) n FROM articles")['n'] == 2, (r.status_code, r.headers.get('Location')))
+t = c.get('/articles/new').text
+check('nouvel article, sans saisie à rendre : formulaire vide, 19 % et « proposé » cochés comme avant',
+      'name="designation" value=""' in t and re.search(r'<option value="19(\.0)?" selected>', t) is not None and 'name="actif" checked' in t
+      and 'name="prix_vente" value="0.000"' in t)
+r = post(c, f"/articles/{sw['id']}/edit", {'designation': '', 'reference': 'SW24-BIS', 'prix_vente': '700', 'tva': '19', 'actif': 'on'})
+t = c.get(r.headers.get('Location', '/')).text
+check("article modifié puis refusé : la saisie est rendue, l'article enregistré ne change pas",
+      r.status_code == 303 and r.headers['Location'] == f"/articles/{sw['id']}/edit" and 'name="reference" value="SW24-BIS"' in t
+      and 'name="prix_vente" value="700.000"' in t and "<h2>Modifier l&#39;article</h2>" in t
+      and b.one("SELECT reference, prix_vente FROM articles WHERE id=%s", (sw['id'],)) == {'reference': 'SW24', 'prix_vente': 650.0}, t[t.find('<h2>'):][:80])
 
 # ═══ 5. BONS DE COMMANDE ET DE LIVRAISON ═══
 avant = contexte(A.synthese, J - timedelta(days=200), J)

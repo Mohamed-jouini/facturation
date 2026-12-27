@@ -57,6 +57,12 @@ Une facture n'a plus un simple statut « payé » : on enregistre ses règlement
   formulaire quitté sans enregistrer reste accessible, et l'on ne sort jamais du logiciel de cette
   façon. La flèche « Suivant » suit la même règle. Avec un navigateur ancien (sans l'historique
   consultable par les pages), la flèche garde son comportement habituel.
+- **Formulaire refusé** (identifiant ou mot de passe faux, fiche client ou article incomplète) : le
+  logiciel renvoie à la page du formulaire, qui affiche le message et, pour une fiche, rend ce qui
+  avait été saisi. Il ne répond jamais par une page à l'envoi d'un formulaire : le navigateur la
+  garderait comme « résultat d'un envoi », et la flèche « Précédent » y afficherait plus tard sa
+  propre page « Renvoyer le formulaire ? » (par exemple depuis le tableau de bord, après un mot de
+  passe refusé suivi d'une connexion réussie).
 
 ### Verrouiller une facture
 
@@ -522,6 +528,7 @@ Le code est découpé par domaine ; chaque écran a son fichier dans `templates/
 | Le logo du logiciel | Dossier `static/` : `logo-clair.png` (menu, symbole clair), `logo-fonce.png` (page de connexion, symbole foncé), `favicon.png` (onglet du navigateur), `icone-192.png` et `icone-512.png` (icône d'application). Ce sont des PNG à fond transparent : remplacez-les par des fichiers du même nom et de la même taille. Deux autres sont **pleins**, sans transparence, pour l'écran d'accueil des téléphones : `icone-apple.png` (180 × 180, iPhone) et `icone-pleine-512.png` (Android, symbole dans les 60 % du centre car le téléphone découpe les bords). À ne pas confondre avec le logo de chaque société, imprimé sur ses factures et réglé dans ses Paramètres |
 | Le nom, les couleurs ou les icônes de l'application installée sur un téléphone | `static/manifest.json` |
 | Ce que saute la flèche « Précédent » du navigateur | `templates/base.html`, le script en tête de page : `passage` dit quelles pages sont « de passage » (formulaire de saisie déjà envoyé, adresse revue plus loin dans l'historique), `utile` cherche la page utile la plus proche. Une fiche supprimée, elle, est ramenée à sa liste par le serveur (`app.introuvable`). `python tests/lancer.py ecran` rejoue la règle sur des historiques types |
+| Ce qui se passe quand un formulaire est refusé | `app.py` : `refus_connexion` (pages de connexion) et `refus_saisie` (fiches) renvoient au formulaire avec le message ; `saisie_gardee` lui rend ce qui avait été tapé. Tout nouveau formulaire doit faire de même : ne jamais afficher une page en réponse directe à un envoi |
 | L'affichage sur téléphone | `templates/base.html`, les deux blocs `@media` en fin de `<style>` : sous 860 px le menu devient un volet coulissant, sous 700 px les textes grossissent et les tableaux passent en fiches. Un tableau de 5 colonnes ou plus passe en fiches tout seul ; sur la balise `<table>`, `data-cartes="oui"` le force et `data-cartes="non"` l'en empêche ; sur un `<th>`, `data-mobile="non"` masque la colonne sur téléphone et sur tablette (sous 860 px). N'écrivez pas de largeur fixe de plus de 260 px dans une page : elle sortirait d'un petit écran (les tests le vérifient) |
 | La page de connexion (carte à deux onglets, illustration, couleurs) | `templates/login.html` — mêmes couleurs que les écrans, reprises dans les variables `--olive`, `--or`, `--fond`, `--carte` en tête du fichier |
 | Le schéma de la base, la sécurité, les comptes, la séparation des sociétés | `app.py` |

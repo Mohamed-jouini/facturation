@@ -111,6 +111,13 @@ def connexion(c, user, pwd, code=CODE, **autres):
     return post(c, '/login', dict({'societe': code, 'username': user, 'password': pwd}, **autres))
 
 
+def refusee(reponse):
+    """Connexion refusée : le navigateur est renvoyé (réponse 303) à la page de connexion, qui dit pourquoi — jamais
+    une page en réponse directe à l'envoi du formulaire. Une connexion acceptée renvoie, elle, dans le logiciel (302)."""
+    return (reponse.status_code == 303
+            and reponse.headers.get('Location', '').split('?')[0] in ('/login', '/plateforme/login'))
+
+
 def _filtrer(filtre, ligne, prec, pas):
     """Filtre d'une ligne PNG (0 à 4) tel que la norme le définit : chaque octet est noté par différence avec ses
     voisins. C'est l'opération que logo.py doit défaire ; le navigateur sert d'arbitre dans test_ecran.py."""
@@ -201,7 +208,7 @@ def doc_id(resp):
 
 def message(c, resp):
     """Texte de la page vers laquelle la réponse redirige (pour lire le message affiché)."""
-    return c.get(resp.headers['Location']).text if resp.status_code == 302 else resp.text
+    return c.get(resp.headers['Location']).text if resp.status_code in (302, 303) else resp.text
 
 
 # ── Lecture d'un PDF au millimètre : taille de la feuille, surfaces peintes, textes ──

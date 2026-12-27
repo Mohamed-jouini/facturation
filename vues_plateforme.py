@@ -13,8 +13,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import (FENETRE_MIN, MARQUE_PLATEFORME, MSG_IDENTIFIANT, PREFIXE_SCHEMA, RE_CODE,
                  RE_IDENTIFIANT, _HASH_LEURRE, app, connexion_bloquee, creer_espace, go, journal_pf,
-                 mdp_erreur, noter_echec, noter_suppression, one, oublier_suppression, q, rows, accueil_session,
-                 supprimer_espace)
+                 mdp_erreur, noter_echec, noter_suppression, one, oublier_suppression, q, refus_connexion, rows,
+                 accueil_session, supprimer_espace)
 
 
 def _sq(code, texte):
@@ -64,10 +64,10 @@ def pf_login():
         ip = request.remote_addr or '?'
         username = request.form.get('username', '').strip()[:60]
         pwd = request.form.get('password', '')[:200]
+        # Refus : retour à la page de connexion, jamais une page en réponse à l'envoi (voir app.refus_connexion)
         if connexion_bloquee(MARQUE_PLATEFORME, username, ip):
             journal_pf('Connexion bloquée', 'trop de tentatives', username=username)
-            flash(f'Trop de tentatives. Réessayez dans {FENETRE_MIN} minutes.', 'error')
-            return render_template('login.html', acces='admin'), 429
+            return refus_connexion(f'Trop de tentatives. Réessayez dans {FENETRE_MIN} minutes.', '/plateforme/login')
         user = one("""SELECT * FROM public.plateforme_users
                       WHERE lower(username)=lower(%s) AND actif""", (username,))
         ok = check_password_hash(user['password_hash'] if user else _HASH_LEURRE, pwd)
@@ -79,7 +79,7 @@ def pf_login():
             return go('/plateforme')
         noter_echec(MARQUE_PLATEFORME, username, ip)
         journal_pf('Connexion échouée', username=username)
-        flash('Identifiant ou mot de passe incorrect.', 'error')
+        return refus_connexion('Identifiant ou mot de passe incorrect.', '/plateforme/login')
     # Même page que la connexion des sociétés, onglet « Administrateur »
     return render_template('login.html', acces='admin')
 
